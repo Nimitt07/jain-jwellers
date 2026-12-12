@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
   Bell,
   ChartNoAxesCombined,
@@ -11,7 +11,8 @@ import {
   ShoppingBag,
   Trash2,
   Users,
-  WalletCards
+  WalletCards,
+  X
 } from "lucide-react";
 import {
   calculateProductPrice,
@@ -22,6 +23,10 @@ import {
   type Product
 } from "@jain-jewellers/shared";
 import { api, ApiError, errorMessage, loadSession, saveSession, type Session, type SessionUser } from "../lib/api";
+import { flyToCart, usePanel, usePointerEffects } from "../lib/motion";
+import { getProductImage, productDrawing, purityLabel } from "../lib/productArt";
+import { ArmourRing } from "../components/ArmourRing";
+import { Amount, Count, OrderTracker, RateBoard, Shop, ShowroomCards } from "../components/Storefront";
 import { isRealPhoto, photoUrl, preparePhoto, uploadPhoto, type PreparedPhoto } from "../lib/photos";
 
 const modules = [
@@ -38,10 +43,11 @@ const modules = [
 const customerModules: ModuleId[] = ["products", "orders", "rates", "showrooms"];
 
 type ModuleId = (typeof modules)[number]["id"];
+type Notice = { id: number; text: string; problem: boolean };
 type CartLine = { productId: string; qty: number };
-type Order = { id: string; customer: string; phone: string; productId: string; qty: number; payment: string; status: string; total: number; date: string; paymentRef?: string; userId?: string; userEmail?: string };
+export type Order = { id: string; customer: string; phone: string; productId: string; qty: number; payment: string; status: string; total: number; date: string; paymentRef?: string; userId?: string; userEmail?: string };
 type Scheme = { id: string; customer: string; plan: string; monthlyAmount: number; paid: number; maturityDate: string; status: string };
-type Showroom = { id: string; name: string; city: string; address: string; phone: string; hours: string; services: string };
+export type Showroom = { id: string; name: string; city: string; address: string; phone: string; hours: string; services: string };
 type NotificationItem = { id: string; title: string; audience: string; channel: string; schedule: string; status: string };
 type UserRecord = { id: string; name: string; phone: string; city: string; tier: string; points: number };
 type AnalyticsNote = { id: string; title: string; metric: string; value: string; owner: string };
@@ -113,13 +119,26 @@ export function App() {
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [editingGeneric, setEditingGeneric] = useState<{ module: GenericModule; item: GenericItem } | null>(null);
   const [placingOrder, setPlacingOrder] = useState<Order | null>(null);
-  const [notice, setNotice] = useState("Loading the latest products and rates...");
+  const [notice, showNotice] = useState<Notice>({ id: 0, text: "", problem: false });
+  const [loading, setLoading] = useState(true);
+  const [reloads, setReloads] = useState(0);
   const [cartOpen, setCartOpen] = useState(false);
   const [loginMessage, setLoginMessage] = useState("");
+
+  usePointerEffects();
+
+  function setNotice(text: string, problem = false) {
+    showNotice((current) => ({ id: current.id + 1, text, problem }));
+  }
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [active, session]);
 
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
+    setLoading(true);
 
     async function loadSharedData() {
       try {
@@ -155,6 +174,8 @@ export function App() {
         setNotice(isAdmin ? "Shop data loaded." : `Welcome, ${session?.user.name}.`);
       } catch (error) {
         if (!cancelled) reportError(error);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     }
 
@@ -162,7 +183,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin, rate.city, session]);
+  }, [isAdmin, rate.city, reloads, session]);
 
   function signOut(message?: string) {
     void api("/auth/logout", { method: "POST" }).catch(() => undefined);
@@ -185,7 +206,7 @@ export function App() {
       signOut("Your session has ended. Please sign in again.");
       return;
     }
-    setNotice(prefix + errorMessage(error));
+    setNotice(prefix + errorMessage(error), true);
   }
 
   const totals = useMemo(() => {
@@ -268,20 +289,38 @@ export function App() {
       .catch((error) => reportError(error, `${genericTitle(module)} was not saved. `));
   }
 
-  function addToCart(productId: string) {
+  function addToCart(productId: string, source?: Element) {
     const product = products.find((item) => item.id === productId);
     if (!product || product.stockQty <= 0) return;
     const existing = cart.find((line) => line.productId === productId);
-    const nextCart = existing
+    if (existing && existing.qty >= product.stockQty) {
+      setNotice(`Your cart already has all ${product.stockQty} of ${product.name} in stock.`);
+      return;
+    }
+    persistCart(existing
       ? cart.map((line) => line.productId === productId ? { ...line, qty: line.qty + 1 } : line)
-      : [...cart, { productId, qty: 1 }];
-    persistCart(nextCart);
-    setCartOpen(true);
+      : [...cart, { productId, qty: 1 }]);
+    flyToCart(source);
     setNotice(`${product.name} added to cart.`);
   }
 
   function updateCart(productId: string, qty: number) {
-    persistCart(cart.map((line) => line.productId === productId ? { ...line, qty } : line).filter((line) => line.qty > 0));
+    const stock = products.find((item) => item.id === productId)?.stockQty ?? qty;
+    persistCart(cart.map((line) => line.productId === productId ? { ...line, qty: Math.min(qty, stock) } : line).filter((line) => line.qty > 0));
+  }
+
+  function startOrder(product: Product, qty = 1) {
+    setPlacingOrder({ ...createOrderDraft(product, rate, isAdmin, sessionUser), qty, total: calculateProductPrice(product, rate).total * qty });
+    setDetailProduct(null);
+    setCartOpen(false);
+    setActive("orders");
+  }
+
+  function openModule(id: ModuleId) {
+    setActive(id);
+    setEditingGeneric(null);
+    setEditingProduct(null);
+    setPlacingOrder(null);
   }
 
   function handleCreateNew() {
@@ -346,6 +385,7 @@ export function App() {
           product.id === saved.productId ? { ...product, stockQty: Math.max(0, product.stockQty - saved.qty) } : product
         )));
       }
+      if (!isAdmin) persistCart(cart.filter((line) => line.productId !== saved.productId));
       setPlacingOrder(null);
       setActive("orders");
       setNotice(isAdmin
@@ -357,22 +397,12 @@ export function App() {
     }
   }
 
-  async function placeCartOrder(customer = "Walk-in Customer", phone = "9999999999") {
+  /** Admin only. Customers order and pay for each piece on its own. */
+  async function placeCartOrder() {
+    const customer = "Walk-in Customer";
+    const phone = "9999999999";
     if (!cart.length) {
       setNotice("Cart is empty.");
-      return;
-    }
-    if (!isAdmin) {
-      const line = cart[0];
-      const product = products.find((item) => item.id === line.productId);
-      if (!product) {
-        setNotice("No valid cart products found.");
-        return;
-      }
-      setPlacingOrder({ ...createOrderDraft(product, rate, false, sessionUser), qty: line.qty, total: calculateProductPrice(product, rate).total * line.qty });
-      setCartOpen(false);
-      setActive("orders");
-      setNotice("Complete payment to confirm your order.");
       return;
     }
     const today = new Date().toISOString().slice(0, 10);
@@ -469,65 +499,60 @@ export function App() {
     return <LoginScreen message={loginMessage} onLogin={handleLogin} />;
   }
 
+  const showShop = active === "products" && !isAdmin;
+
   return (
-    <div className="layout">
-      <aside className="sidebar">
-        <div className="logo">
-          <div className="logo-mark">JJ</div>
-          <div>
+    <div className={`layout ${isAdmin ? "admin" : "store"}`}>
+      <header className="sidebar">
+        <button className="logo" onClick={() => openModule(isAdmin ? "dashboard" : "products")} type="button">
+          <span className="logo-mark" aria-hidden="true">JJ</span>
+          <span>
             <strong>Jain Jewellers</strong>
             <small>Pure. Trusted. Timeless.</small>
-          </div>
-        </div>
-        <nav className="nav" aria-label="Admin modules">
+          </span>
+        </button>
+        <nav className="nav" aria-label="Main">
           {modules.filter((module) => isAdmin || customerModules.includes(module.id)).map((module) => {
             const Icon = module.icon;
             return (
-              <button
-                key={module.id}
-                className={active === module.id ? "active" : ""}
-                onClick={() => {
-                  setActive(module.id);
-                  setEditingGeneric(null);
-                  setEditingProduct(null);
-                  setPlacingOrder(null);
-                }}
-                type="button"
-              >
+              <button aria-current={active === module.id ? "page" : undefined} key={module.id} onClick={() => openModule(module.id)} type="button">
                 <Icon size={18} />
-                {module.label}
+                <span>{module.label}</span>
               </button>
             );
           })}
         </nav>
-      </aside>
-
-      <main className="main">
-        <div className="topline">
-          <div>
-            <p className="eyebrow">{isAdmin ? "Admin panel" : "Jain Jewellers"}</p>
-            <h1>{modules.find((module) => module.id === active)?.label}</h1>
-            <p className="subtext">{isAdmin ? "Admin access: create, edit and delete enabled." : "Customer access: browse, add to cart and view your own orders."}</p>
-          </div>
-          <div className="toolbar">
-            <button className="button ghost" onClick={downloadCsv} type="button"><Download size={16} /> CSV</button>
-            <button className="button" disabled={!isAdmin && active !== "orders"} onClick={handleCreateNew} type="button">Create new</button>
-            {isAdmin ? <button className="button ghost" onClick={resetDemoData} type="button">Reset data</button> : null}
-            <button className="button ghost" onClick={() => setCartOpen(true)} type="button">
-              <ShoppingBag size={16} /> Cart {totals.cartCount}
-            </button>
-            <button className="button ghost" onClick={() => signOut()} type="button">
-              <LogOut size={16} /> Logout
-            </button>
-          </div>
+        <div className="account">
+          <button aria-label={`Open cart, ${totals.cartCount} items`} className="button" id="cart-button" onClick={() => setCartOpen(true)} type="button">
+            <ShoppingBag size={18} /> <span className="wide-only">Cart</span> <b key={totals.cartCount}>{totals.cartCount}</b>
+          </button>
+          <button aria-label="Log out" className="button ghost" onClick={() => signOut()} title="Log out" type="button"><LogOut size={18} /></button>
         </div>
+      </header>
 
-        <div className="notice" role="status">{notice}</div>
+      <main className="main" key={active}>
+        {showShop ? null : (
+          <div className="topline">
+            <h1>{!isAdmin && active === "orders" ? "Your orders" : modules.find((module) => module.id === active)?.label}</h1>
+            {isAdmin ? (
+              <div className="toolbar">
+                <button className="button ghost" onClick={resetDemoData} type="button">Reset data</button>
+                <button className="button ghost" onClick={downloadCsv} type="button"><Download size={16} /> Export CSV</button>
+                <button className="button" onClick={handleCreateNew} type="button">Create new</button>
+              </div>
+            ) : active === "orders" && !placingOrder && products.length ? (
+              <button className="button" onClick={handleCreateNew} type="button">Place an order</button>
+            ) : null}
+          </div>
+        )}
 
         {active === "dashboard" ? (
           <Dashboard analytics={analytics} deleteGeneric={deleteGeneric} editGeneric={(item) => setEditingGeneric({ module: "dashboard", item })} isAdmin={isAdmin} rate={rate} totals={totals} />
         ) : null}
-        {active === "products" ? (
+        {showShop ? (
+          <Shop addToCart={addToCart} loading={loading} onOpen={setDetailProduct} onOrder={startOrder} onRetry={() => setReloads((count) => count + 1)} products={products} rate={rate} />
+        ) : null}
+        {active === "products" && isAdmin ? (
           <Products
             addToCart={addToCart}
             editingProduct={editingProduct}
@@ -536,9 +561,7 @@ export function App() {
             setDetailProduct={setDetailProduct}
             setEditingProduct={setEditingProduct}
             setNotice={setNotice}
-            sessionUser={sessionUser}
-            setActive={setActive}
-            setPlacingOrder={setPlacingOrder}
+            startOrder={startOrder}
             saveProduct={saveProduct}
             setProducts={persistProducts}
             isAdmin={isAdmin}
@@ -546,6 +569,8 @@ export function App() {
         ) : null}
         {active === "orders" ? (
           <Orders
+            loading={loading}
+            onShop={() => openModule("products")}
             onSaveOrder={placeOrder}
             orders={orders}
             placingOrder={placingOrder}
@@ -556,9 +581,11 @@ export function App() {
             isAdmin={isAdmin}
           />
         ) : null}
-        {active === "rates" ? <Rates isAdmin={isAdmin} products={products} rate={rate} setNotice={setNotice} setRate={persistRate} /> : null}
+        {active === "rates" && !isAdmin ? <RateBoard rate={rate} /> : null}
+        {active === "rates" && isAdmin ? <Rates isAdmin={isAdmin} products={products} rate={rate} setNotice={setNotice} setRate={persistRate} /> : null}
         {active === "schemes" ? <GenericManager isAdmin={isAdmin} module="schemes" items={schemes} editItem={(item) => setEditingGeneric({ module: "schemes", item })} deleteItem={deleteGeneric} /> : null}
-        {active === "showrooms" ? <GenericManager isAdmin={isAdmin} module="showrooms" items={showrooms} editItem={(item) => setEditingGeneric({ module: "showrooms", item })} deleteItem={deleteGeneric} /> : null}
+        {active === "showrooms" && !isAdmin ? <ShowroomCards loading={loading} showrooms={showrooms} /> : null}
+        {active === "showrooms" && isAdmin ? <GenericManager isAdmin={isAdmin} module="showrooms" items={showrooms} editItem={(item) => setEditingGeneric({ module: "showrooms", item })} deleteItem={deleteGeneric} /> : null}
         {active === "notifications" ? <GenericManager isAdmin={isAdmin} module="notifications" items={notifications} editItem={(item) => setEditingGeneric({ module: "notifications", item })} deleteItem={deleteGeneric} /> : null}
         {active === "users" ? <GenericManager isAdmin={isAdmin} module="users" items={users} editItem={(item) => setEditingGeneric({ module: "users", item })} deleteItem={deleteGeneric} /> : null}
 
@@ -572,6 +599,8 @@ export function App() {
         ) : null}
       </main>
 
+      <Toast notice={notice} />
+
       <CartDrawer
         cart={cart}
         cartOpen={cartOpen}
@@ -580,12 +609,13 @@ export function App() {
         products={products}
         rate={rate}
         setCartOpen={setCartOpen}
+        startOrder={startOrder}
         totals={totals}
         updateCart={updateCart}
       />
 
       {detailProduct ? (
-        <ProductDetail isAdmin={isAdmin} product={detailProduct} rate={rate} onClose={() => setDetailProduct(null)} onEdit={() => {
+        <ProductDetail key={detailProduct.id} addToCart={addToCart} isAdmin={isAdmin} product={detailProduct} rate={rate} onOrder={startOrder} onClose={() => setDetailProduct(null)} onEdit={() => {
           setEditingProduct(detailProduct);
           setDetailProduct(null);
         }} />
@@ -625,14 +655,22 @@ function LoginScreen({ message, onLogin }: { message: string; onLogin: (session:
 
   return (
     <main className="login-page">
+      <section className="login-stage">
+        <h1>Wear your armour</h1>
+        <ArmourRing />
+      </section>
       <form className="login-card" onSubmit={submit}>
-        <div className="login-mark">JJ</div>
-        <p className="eyebrow">Pure. Trusted. Timeless.</p>
-        <h1>Jain Jewellers Login</h1>
-        <p className="login-copy">Sign in to browse products, place orders, and view your order history.</p>
-        <div className="segmented">
-          <button className={mode === "signin" ? "active" : ""} onClick={() => setMode("signin")} type="button">Sign in</button>
-          <button className={mode === "signup" ? "active" : ""} onClick={() => setMode("signup")} type="button">Create account</button>
+        <div className="logo">
+          <span className="logo-mark" aria-hidden="true">JJ</span>
+          <span>
+            <strong>Jain Jewellers</strong>
+            <small>Pure. Trusted. Timeless.</small>
+          </span>
+        </div>
+        <p className="login-copy">Sign in to see the collection, place orders and follow them.</p>
+        <div className={`segmented ${mode}`}>
+          <button aria-pressed={mode === "signin"} onClick={() => setMode("signin")} type="button">Sign in</button>
+          <button aria-pressed={mode === "signup"} onClick={() => setMode("signup")} type="button">Create account</button>
         </div>
         {mode === "signup" ? (
           <>
@@ -653,7 +691,7 @@ function LoginScreen({ message, onLogin }: { message: string; onLogin: (session:
         <label>Password
           <input onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={mode === "signup" ? 8 : undefined} placeholder={mode === "signup" ? "At least 8 characters" : "Enter password"} required type="password" value={password} />
         </label>
-        {error ? <div className="error">{error}</div> : null}
+        {error ? <div className="error" role="alert">{error}</div> : null}
         <button className="button" disabled={busy} type="submit">{busy ? "Please wait..." : mode === "signup" ? "Create account" : "Sign in"}</button>
       </form>
     </main>
@@ -678,14 +716,14 @@ function Dashboard({
   return (
     <>
       <section className="grid" aria-label="Analytics summary">
-        <Metric label="Products" value={String(totals.products)} />
-        <Metric label="Active orders" value={String(totals.activeOrders)} />
-        <Metric label="Saving schemes" value={String(totals.schemes)} />
-        <Metric label="Inventory value" value={formatINR(totals.inventoryValue)} />
+        <Metric label="Products" value={<Count value={totals.products} />} />
+        <Metric label="Active orders" value={<Count value={totals.activeOrders} />} />
+        <Metric label="Saving schemes" value={<Count value={totals.schemes} />} />
+        <Metric label="Inventory value" value={<Amount value={totals.inventoryValue} />} />
       </section>
       <section className="panel">
         <div className="panel-header">
-          <h2>Today rate board</h2>
+          <h2>Today's rates</h2>
           <span className="status-pill">{rate.city} - {rate.date}</span>
         </div>
         <div className="form-grid">
@@ -709,14 +747,12 @@ function Products({
   setDetailProduct,
   setEditingProduct,
   setNotice,
-  sessionUser,
-  setActive,
-  setPlacingOrder,
+  startOrder,
   saveProduct,
   setProducts,
   isAdmin
 }: {
-  addToCart: (productId: string) => void;
+  addToCart: (productId: string, source?: Element) => void;
   editingProduct: Product | null;
   isAdmin: boolean;
   products: Product[];
@@ -724,9 +760,7 @@ function Products({
   setDetailProduct: (product: Product) => void;
   setEditingProduct: (product: Product | null) => void;
   setNotice: (notice: string) => void;
-  sessionUser: SessionUser | null;
-  setActive: (module: ModuleId) => void;
-  setPlacingOrder: (order: Order) => void;
+  startOrder: (product: Product) => void;
   saveProduct: (product: Product) => Promise<void>;
   setProducts: (products: Product[]) => void;
 }) {
@@ -763,10 +797,10 @@ function Products({
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2>{isAdmin ? "Product management" : "Our jewellery"}</h2>
-            <p className="subtext">Click a product name/image to see photos, details and price breakup.</p>
+            <h2>All products</h2>
+            <p className="subtext">Open a product to see its photos and price breakup.</p>
           </div>
-          <input className="search" onChange={(event) => setQuery(event.target.value)} placeholder="Search products" value={query} />
+          <input aria-label="Search products" className="search" onChange={(event) => setQuery(event.target.value)} placeholder="Search products" value={query} />
         </div>
         <div className="table-wrap">
           <table>
@@ -787,7 +821,7 @@ function Products({
               {filteredProducts.map((product) => {
                 const price = calculateProductPrice(product, rate);
                 return (
-                  <tr key={product.id}>
+                  <tr data-piece key={product.id}>
                     <td>
                       <button className="product-cell product-link" onClick={() => setDetailProduct(product)} type="button">
                         <img className="product-thumb" loading="lazy" src={getProductImage(product, "thumb")} alt={product.name} />
@@ -798,7 +832,7 @@ function Products({
                       </button>
                     </td>
                     <td>{product.category} / {product.subCategory}</td>
-                    <td>{product.purityKt}K</td>
+                    <td>{purityLabel(product)}</td>
                     <td>{product.netWeight}g</td>
                     <td>{product.makingChargePct}%</td>
                     <td>{product.stockQty}</td>
@@ -806,14 +840,11 @@ function Products({
                     <td>{product.hallmarkId}</td>
                     <td>
                       <div className="row-actions">
-                        <button className="small-button" onClick={() => addToCart(product.id)} type="button">Cart</button>
-                        <button className="small-button" onClick={() => {
-                          setPlacingOrder(createOrderDraft(product, rate, isAdmin, sessionUser));
-                          setActive("orders");
-                        }} type="button">Order</button>
+                        <button className="small-button" disabled={product.stockQty <= 0} onClick={(event) => addToCart(product.id, event.currentTarget)} type="button">Cart</button>
+                        <button className="small-button" onClick={() => startOrder(product)} type="button">Order</button>
                         {isAdmin ? <button className="small-button" onClick={() => setEditingProduct(product)} type="button">Edit</button> : null}
                         {isAdmin ? (
-                          <button className="small-button danger" onClick={() => deleteProduct(product.id)} type="button"><Trash2 size={14} /></button>
+                          <button aria-label={`Delete ${product.name}`} className="small-button danger" onClick={() => deleteProduct(product.id)} type="button"><Trash2 size={14} /></button>
                         ) : null}
                       </div>
                     </td>
@@ -915,7 +946,7 @@ function ProductForm({ onCancel, onSave, product }: { onCancel: () => void; onSa
               ))}
             </ul>
           ) : (
-            <img className="image-preview" src={productImage(draft)} alt="Sample drawing, shown until you add a photo" />
+            <img className="image-preview" src={productDrawing(draft)} alt="Sample drawing, shown until you add a photo" />
           )}
           <label>{busy === "reading" ? "Preparing photos..." : "Add photos of this piece"}
             <input accept="image/*" disabled={busy !== "" || photos.length >= MAX_PHOTOS} multiple onChange={addPhotos} type="file" />
@@ -984,10 +1015,18 @@ function ProductForm({ onCancel, onSave, product }: { onCancel: () => void; onSa
   );
 }
 
-function ProductDetail({ isAdmin, onClose, onEdit, product, rate }: { isAdmin: boolean; onClose: () => void; onEdit: () => void; product: Product; rate: GoldRate }) {
+function ProductDetail({ addToCart, isAdmin, onClose, onEdit, onOrder, product, rate }: { addToCart: (productId: string, source?: Element) => void; isAdmin: boolean; onClose: () => void; onEdit: () => void; onOrder: (product: Product) => void; product: Product; rate: GoldRate }) {
   const photos = product.images.filter(isRealPhoto);
   const [selected, setSelected] = useState(0);
   const price = calculateProductPrice(product, rate);
+  const panel = usePanel(true, onClose);
+  const listed = [
+    { label: "Metal value", value: price.metalValue },
+    { label: "Making charges", value: price.makingCharges },
+    { label: "GST (3%)", value: price.gst }
+  ];
+  const other = price.total - listed.reduce((sum, part) => sum + part.value, 0);
+  const parts = other >= 1 ? [...listed, { label: "Labour", value: other }] : listed;
   const reviews = [
     { name: "Neha", text: "Finish is premium and the HUID details gave confidence.", rating: 5 },
     { name: "Rohan", text: "Good weight and transparent price breakup.", rating: 4 },
@@ -997,19 +1036,15 @@ function ProductDetail({ isAdmin, onClose, onEdit, product, rate }: { isAdmin: b
   return (
     <>
       <div className="scrim open" onClick={onClose} />
-      <aside className="detail-drawer">
-        <div className="panel-header">
-          <div>
-            <p className="eyebrow">Product detail</p>
-            <h2>{product.name}</h2>
+      <aside aria-label={product.name} aria-modal="true" className="detail-drawer" data-piece ref={panel} role="dialog" tabIndex={-1}>
+        <div className="detail-media">
+          <div className="detail-zoom" onPointerMove={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            event.currentTarget.style.setProperty("--zx", `${((event.clientX - box.left) / box.width) * 100}%`);
+            event.currentTarget.style.setProperty("--zy", `${((event.clientY - box.top) / box.height) * 100}%`);
+          }}>
+            <img className="detail-image" key={selected} src={photos[selected] ? photoUrl(photos[selected], "full") : getProductImage(product)} alt={product.name} />
           </div>
-          <div className="toolbar">
-            {isAdmin ? <button className="button ghost" onClick={onEdit} type="button">Edit</button> : null}
-            <button className="button ghost" onClick={onClose} type="button">Close</button>
-          </div>
-        </div>
-        <div className="detail-body">
-          <img className="detail-image" src={photos[selected] ? photoUrl(photos[selected], "full") : getProductImage(product)} alt={product.name} />
           {photos.length > 1 ? (
             <div className="photo-strip">
               {photos.map((photo, index) => (
@@ -1019,17 +1054,43 @@ function ProductDetail({ isAdmin, onClose, onEdit, product, rate }: { isAdmin: b
               ))}
             </div>
           ) : null}
-          <div className="detail-grid">
-            <Metric label="Live price" value={formatINR(price.total)} />
-            <Metric label="Metal value" value={formatINR(price.metalValue)} />
-            <Metric label="Making" value={formatINR(price.makingCharges)} />
-            <Metric label="GST 3%" value={formatINR(price.gst)} />
+        </div>
+        <div className="detail-body">
+          <div className="detail-top">
+            <h2>{product.name}</h2>
+            <button aria-label="Close" className="icon-button plain" onClick={onClose} type="button"><X size={22} /></button>
+          </div>
+          <p className="subtext">{product.description}</p>
+          <p className="detail-price"><Amount value={price.total} /></p>
+          <div className="toolbar">
+            <button className="button" disabled={product.stockQty <= 0} onClick={(event) => addToCart(product.id, event.currentTarget)} type="button"><ShoppingBag size={18} /> {product.stockQty > 0 ? "Add to cart" : "Sold out"}</button>
+            <button className="button ghost" disabled={product.stockQty <= 0} onClick={() => onOrder(product)} type="button">Order now</button>
+            {isAdmin ? <button className="button ghost" onClick={onEdit} type="button">Edit</button> : null}
           </div>
           <div className="detail-section">
-            <h3>Information</h3>
-            <p>{product.description}</p>
-            <p><strong>Metal:</strong> {product.category} | <strong>Purity:</strong> {product.purityKt}K | <strong>Gross:</strong> {product.grossWeight}g | <strong>Net:</strong> {product.netWeight}g</p>
-            <p><strong>Hallmark:</strong> {product.hallmarkId} | <strong>Collection:</strong> {product.collectionName} | <strong>Stone:</strong> {product.stoneDetails}</p>
+            <h3>How the price is made</h3>
+            <ul className="breakup">
+              {parts.map((part) => (
+                <li key={part.label}>
+                  <span>{part.label}</span>
+                  <strong>{formatINR(part.value)}</strong>
+                  <i style={{ width: `${(part.value / price.total) * 100}%` }} />
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="detail-section">
+            <h3>Details</h3>
+            <dl className="facts">
+              <div><dt>Metal</dt><dd>{product.category}</dd></div>
+              <div><dt>Purity</dt><dd>{purityLabel(product)}</dd></div>
+              <div><dt>Net weight</dt><dd>{product.netWeight} g</dd></div>
+              <div><dt>Gross weight</dt><dd>{product.grossWeight} g</dd></div>
+              <div><dt>Hallmark</dt><dd>{product.hallmarkId}</dd></div>
+              <div><dt>Collection</dt><dd>{product.collectionName}</dd></div>
+              <div><dt>Stones</dt><dd>{product.stoneDetails || "None"}</dd></div>
+              <div><dt>Occasion</dt><dd>{product.occasion}</dd></div>
+            </dl>
           </div>
           <div className="detail-section">
             <h3>Reviews</h3>
@@ -1047,6 +1108,8 @@ function ProductDetail({ isAdmin, onClose, onEdit, product, rate }: { isAdmin: b
 }
 
 function Orders({
+  loading,
+  onShop,
   onSaveOrder,
   orders,
   placingOrder,
@@ -1056,6 +1119,8 @@ function Orders({
   deleteOrder,
   setPlacingOrder
 }: {
+  loading: boolean;
+  onShop: () => void;
   onSaveOrder: (order: Order) => Promise<void>;
   orders: Order[];
   placingOrder: Order | null;
@@ -1068,10 +1133,11 @@ function Orders({
   return (
     <>
       {placingOrder ? <OrderForm key={placingOrder.id} isAdmin={isAdmin} order={placingOrder} products={products} rate={rate} onCancel={() => setPlacingOrder(null)} onSave={onSaveOrder} /> : null}
-      <section className="panel">
+      {!isAdmin && !placingOrder ? <OrderTracker loading={loading} onShop={onShop} orders={orders} products={products} /> : null}
+      {isAdmin ? <section className="panel">
         <div className="panel-header">
-          <h2>Order management</h2>
-          <p className="subtext">{isAdmin ? "Place, edit and update all store orders." : "Place orders and see the ones you have made."}</p>
+          <h2>All orders</h2>
+          <p className="subtext">Place, edit and update store orders.</p>
         </div>
         <SimpleTable
           columns={["Order", "Customer", "Product", "Qty", "Payment", "Status", "Total", "Actions"]}
@@ -1079,24 +1145,20 @@ function Orders({
             const product = products.find((item) => item.id === order.productId);
             return [
               order.id,
-              `${order.customer} (${order.phone})${isAdmin && order.userEmail ? ` - ${order.userEmail}` : ""}`,
+              `${order.customer} (${order.phone})${order.userEmail ? ` - ${order.userEmail}` : ""}`,
               product?.name || order.productId,
               String(order.qty),
               order.payment,
               order.status,
               formatINR(order.total),
               <div className="row-actions" key={order.id}>
-                {isAdmin ? (
-                  <>
-                    <button className="small-button" onClick={() => setPlacingOrder(order)} type="button">Edit</button>
-                    <button className="small-button danger" onClick={() => deleteOrder(order.id)} type="button">Delete</button>
-                  </>
-                ) : "Contact the shop to change"}
+                <button className="small-button" onClick={() => setPlacingOrder(order)} type="button">Edit</button>
+                <button className="small-button danger" onClick={() => deleteOrder(order.id)} type="button">Delete</button>
               </div>
             ];
           })}
         />
-      </section>
+      </section> : null}
     </>
   );
 }
@@ -1128,7 +1190,7 @@ function OrderForm({ isAdmin, onCancel, onSave, order, products, rate }: { isAdm
       setSaving(false);
     }}>
       <div className="panel-header">
-        <h2>Place order</h2>
+        <h2>{isAdmin ? "Order details" : "Place your order"}</h2>
         <div className="toolbar">
           <button className="button ghost" onClick={onCancel} type="button">Cancel</button>
           <button className="button" disabled={saving} type="submit">{saving ? "Saving..." : "Place order"}</button>
@@ -1147,7 +1209,7 @@ function OrderForm({ isAdmin, onCancel, onSave, order, products, rate }: { isAdm
           </select>
         </label>
         <label>Quantity
-          <input min="1" onChange={(event) => updateQty(Number(event.target.value))} type="number" value={draft.qty} />
+          <input max={isAdmin ? undefined : products.find((item) => item.id === draft.productId)?.stockQty} min="1" onChange={(event) => updateQty(Number(event.target.value))} type="number" value={draft.qty} />
         </label>
         {isAdmin ? (
           <label>Payment
@@ -1168,11 +1230,11 @@ function OrderForm({ isAdmin, onCancel, onSave, order, products, rate }: { isAdm
             </label>
           </>
         ) : null}
-        <Metric label="Order total" value={formatINR(draft.total)} />
+        <Metric label="Order total" value={<Amount value={draft.total} />} />
         {!isAdmin ? (
           <div className="payment-box">
             <div>
-              <h3>Complete Payment</h3>
+              <h3>Pay by UPI</h3>
               <p className="subtext">Scan the PhonePe QR and enter your UPI transaction/reference ID. We confirm your order after checking the payment.</p>
               <label>UPI transaction ID
                 <input onChange={(event) => setDraft({ ...draft, paymentRef: event.target.value })} placeholder="Enter UPI reference number" required value={draft.paymentRef || ""} />
@@ -1351,6 +1413,7 @@ function CartDrawer({
   products,
   rate,
   setCartOpen,
+  startOrder,
   totals,
   updateCart
 }: {
@@ -1361,51 +1424,74 @@ function CartDrawer({
   products: Product[];
   rate: GoldRate;
   setCartOpen: (open: boolean) => void;
+  startOrder: (product: Product, qty: number) => void;
   totals: { cartTotal: number };
   updateCart: (productId: string, qty: number) => void;
 }) {
+  const panel = usePanel(cartOpen, () => setCartOpen(false));
+  const lines = cart.flatMap((line) => {
+    const product = products.find((item) => item.id === line.productId);
+    return product ? [{ product, qty: line.qty, price: calculateProductPrice(product, rate).total }] : [];
+  });
+
   return (
     <>
       <div className={`scrim ${cartOpen ? "open" : ""}`} onClick={() => setCartOpen(false)} />
-      <aside className={`cart-drawer ${cartOpen ? "open" : ""}`}>
+      <aside aria-label="Cart" aria-modal="true" className={`cart-drawer ${cartOpen ? "open" : ""}`} ref={panel} role="dialog" tabIndex={-1}>
         <div className="panel-header">
-          <div>
-            <p className="eyebrow">Customer cart</p>
-            <h2>Add to cart</h2>
-          </div>
-          <button className="button ghost" onClick={() => setCartOpen(false)} type="button">Close</button>
+          <h2>Your cart</h2>
+          <button aria-label="Close cart" className="icon-button plain" onClick={() => setCartOpen(false)} type="button"><X size={22} /></button>
         </div>
         <div className="cart-body">
-          {cart.length === 0 ? <p className="subtext">No products added yet.</p> : null}
-          {cart.map((line) => {
-            const product = products.find((item) => item.id === line.productId);
-            if (!product) return null;
-            const price = calculateProductPrice(product, rate);
-            return (
-              <div className="cart-line" key={line.productId}>
-                <div>
-                  <strong>{product.name}</strong>
-                  <p>{formatINR(price.total)} each</p>
-                  <div className="qty">
-                    <button onClick={() => updateCart(product.id, line.qty - 1)} type="button">-</button>
-                    <span>{line.qty}</span>
-                    <button onClick={() => updateCart(product.id, line.qty + 1)} type="button">+</button>
-                  </div>
+          {lines.length === 0 ? <p className="subtext">Your cart is empty.</p> : null}
+          {lines.map(({ price, product, qty }) => (
+            <div className="cart-line" key={product.id}>
+              <img alt="" src={getProductImage(product, "thumb")} />
+              <div>
+                <strong>{product.name}</strong>
+                <p>{formatINR(price)} each</p>
+                <div className="qty">
+                  <button aria-label={`One less ${product.name}`} onClick={() => updateCart(product.id, qty - 1)} type="button">-</button>
+                  <span>{qty}</span>
+                  <button aria-label={`One more ${product.name}`} disabled={qty >= product.stockQty} onClick={() => updateCart(product.id, qty + 1)} type="button">+</button>
                 </div>
-                <strong>{formatINR(price.total * line.qty)}</strong>
               </div>
-            );
-          })}
+              <div className="cart-line-end">
+                <strong>{formatINR(price * qty)}</strong>
+                {isAdmin ? null : <button className="small-button" disabled={product.stockQty < qty} onClick={() => startOrder(product, qty)} type="button">{product.stockQty < qty ? "Not in stock" : "Order"}</button>}
+              </div>
+            </div>
+          ))}
         </div>
         <div className="cart-footer">
           <span>Total</span>
-          <strong>{formatINR(totals.cartTotal)}</strong>
-          <button className="button" disabled={cart.length === 0} onClick={placeCartOrder} type="button">
-            Place order
-          </button>
+          <strong><Amount value={totals.cartTotal} /></strong>
+          {isAdmin
+            ? <button className="button" disabled={lines.length === 0} onClick={() => placeCartOrder()} type="button">Place order</button>
+            : <p>Each piece is ordered and paid for on its own.</p>}
         </div>
       </aside>
     </>
+  );
+}
+
+/** Messages slide in and leave on their own. Problems stay until they are closed. */
+function Toast({ notice }: { notice: Notice }) {
+  const [closed, setClosed] = useState(0);
+  useEffect(() => {
+    if (notice.problem) return;
+    const timer = window.setTimeout(() => setClosed(notice.id), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  return (
+    <div aria-live="polite" className="toasts">
+      {notice.id !== closed ? (
+        <div className={`toast ${notice.problem ? "problem" : ""}`} key={notice.id}>
+          <span>{notice.text}</span>
+          <button aria-label="Close message" onClick={() => setClosed(notice.id)} type="button"><X size={18} /></button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -1428,9 +1514,9 @@ function SimpleTable({ columns, rows }: { columns: string[]; rows: Array<Array<s
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function Metric({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="card">
+    <div className="card" data-tilt="7">
       <div className="card-label">{label}</div>
       <div className="card-value">{value}</div>
     </div>
@@ -1541,141 +1627,6 @@ async function syncProductsToApi(previous: Product[], next: Product[]) {
     ...changed.map((product) => api(`/products/${encodeURIComponent(product.id)}`, { method: "PUT", body: product })),
     ...removed.map((product) => api(`/products/${encodeURIComponent(product.id)}`, { method: "DELETE" }))
   ]);
-}
-
-function getProductImage(product: Product, size: "thumb" | "full" = "full") {
-  const photo = product.images.find(isRealPhoto);
-  return photo ? photoUrl(photo, size) : productImage(product);
-}
-
-function productImage(product: Product) {
-  if (typeof document === "undefined") return "";
-
-  const canvas = document.createElement("canvas");
-  canvas.width = 320;
-  canvas.height = 240;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return "";
-
-  const isSilver = product.category === "Silver" || product.metal === "silver";
-  const isPlatinum = product.category === "Platinum" || product.metal === "platinum";
-  const base = isSilver ? "#DDE2E7" : isPlatinum ? "#C9D0D8" : "#D8A43A";
-  const dark = isSilver ? "#818A94" : isPlatinum ? "#6E7782" : "#8E5D18";
-  const accent = product.category === "Diamond" ? "#F8FBFF" : product.category === "Gemstone" ? "#0C7A5B" : "#6B0F1A";
-
-  const background = ctx.createLinearGradient(0, 0, 320, 240);
-  background.addColorStop(0, "#FFF8F0");
-  background.addColorStop(1, isSilver || isPlatinum ? "#EEF2F5" : "#F7E1AA");
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, 320, 240);
-
-  ctx.fillStyle = "rgba(255,255,255,0.6)";
-  ctx.beginPath();
-  ctx.arc(262, 42, 48, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(46, 206, 62, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (product.subCategory === "Rings" || product.subCategory === "Men's Jewellery") {
-    ctx.strokeStyle = base;
-    ctx.lineWidth = 20;
-    ctx.beginPath();
-    ctx.ellipse(160, 138, 60, 46, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    drawGem(ctx, 160, 74, accent);
-  } else if (product.subCategory === "Necklaces" || product.subCategory === "Mangalsutra") {
-    ctx.strokeStyle = base;
-    ctx.lineWidth = 13;
-    ctx.beginPath();
-    ctx.arc(160, 54, 96, 0.2 * Math.PI, 0.8 * Math.PI);
-    ctx.stroke();
-    for (let i = 0; i < 7; i += 1) {
-      drawBead(ctx, 82 + i * 26, 130 + Math.abs(3 - i) * 7, base, dark);
-    }
-    drawGem(ctx, 160, 165, accent);
-  } else if (product.subCategory === "Earrings") {
-    drawEarring(ctx, 116, 100, base, dark, accent);
-    drawEarring(ctx, 204, 100, base, dark, accent);
-  } else if (product.subCategory === "Bangles" || product.subCategory === "Bracelets") {
-    ctx.strokeStyle = base;
-    ctx.lineWidth = 18;
-    ctx.beginPath();
-    ctx.ellipse(160, 124, 92, 50, -0.18, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = dark;
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.ellipse(160, 124, 66, 35, -0.18, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (product.category === "Coins & Bars") {
-    const coin = ctx.createRadialGradient(142, 96, 8, 160, 116, 70);
-    coin.addColorStop(0, "#FFF4B8");
-    coin.addColorStop(0.55, base);
-    coin.addColorStop(1, dark);
-    ctx.fillStyle = coin;
-    ctx.beginPath();
-    ctx.arc(160, 116, 62, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "rgba(107,15,26,0.82)";
-    ctx.font = "700 28px Georgia";
-    ctx.textAlign = "center";
-    ctx.fillText("JJ", 160, 126);
-  } else {
-    for (let i = 0; i < 8; i += 1) {
-      ctx.save();
-      ctx.translate(72 + i * 28, 122 + Math.sin(i) * 8);
-      ctx.rotate(i % 2 ? 0.75 : -0.75);
-      ctx.strokeStyle = i % 2 ? dark : base;
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 18, 9, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  ctx.fillStyle = "rgba(23,17,13,0.75)";
-  ctx.font = "700 15px Inter, sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(`${product.purityKt}K ${product.category}`, 160, 215);
-
-  return canvas.toDataURL("image/png");
-}
-
-function drawGem(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(x, y - 20);
-  ctx.lineTo(x + 24, y);
-  ctx.lineTo(x, y + 26);
-  ctx.lineTo(x - 24, y);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.7)";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-}
-
-function drawBead(ctx: CanvasRenderingContext2D, x: number, y: number, base: string, dark: string) {
-  const bead = ctx.createRadialGradient(x - 5, y - 5, 2, x, y, 12);
-  bead.addColorStop(0, "#FFF7CB");
-  bead.addColorStop(0.48, base);
-  bead.addColorStop(1, dark);
-  ctx.fillStyle = bead;
-  ctx.beginPath();
-  ctx.arc(x, y, 11, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function drawEarring(ctx: CanvasRenderingContext2D, x: number, y: number, base: string, dark: string, accent: string) {
-  ctx.strokeStyle = base;
-  ctx.lineWidth = 10;
-  ctx.beginPath();
-  ctx.arc(x, y, 25, 0, Math.PI * 2);
-  ctx.stroke();
-  drawGem(ctx, x, y + 12, accent);
-  drawBead(ctx, x, y + 48, base, dark);
 }
 
 function readJson<T>(key: string, fallback: T): T {
