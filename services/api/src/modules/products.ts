@@ -1,46 +1,6 @@
-import { seedProducts, type Product } from "@jain-jewellers/shared";
+import type { Pool, PoolClient } from "pg";
+import type { Product } from "@jain-jewellers/shared";
 import { pool } from "../db/pool";
-
-let initialized = false;
-
-async function ensureProductsTable() {
-  if (initialized) return;
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS admin_products (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      category TEXT NOT NULL,
-      sub_category TEXT NOT NULL,
-      metal TEXT NOT NULL,
-      purity_kt INTEGER NOT NULL,
-      gross_weight NUMERIC(10, 3) NOT NULL,
-      net_weight NUMERIC(10, 3) NOT NULL,
-      making_charge_pct NUMERIC(8, 2) NOT NULL,
-      labour_charge NUMERIC(12, 2) NOT NULL DEFAULT 0,
-      stone_details TEXT,
-      images TEXT[] NOT NULL DEFAULT '{}',
-      stock_qty INTEGER NOT NULL DEFAULT 0,
-      hallmark_id TEXT NOT NULL,
-      collection_name TEXT NOT NULL,
-      occasion TEXT NOT NULL,
-      rating NUMERIC(3, 2) NOT NULL DEFAULT 0,
-      popularity INTEGER NOT NULL DEFAULT 0,
-      description TEXT NOT NULL DEFAULT '',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
-  `);
-
-  const count = await pool.query<{ count: string }>("SELECT COUNT(*) FROM admin_products");
-  initialized = true;
-
-  if (Number(count.rows[0]?.count || 0) === 0) {
-    for (const product of seedProducts) {
-      await upsertProduct(product);
-    }
-  }
-}
 
 function rowToProduct(row: Record<string, unknown>): Product {
   return {
@@ -68,20 +28,28 @@ function rowToProduct(row: Record<string, unknown>): Product {
 }
 
 export async function listProductsFromDb(): Promise<Product[]> {
-  await ensureProductsTable();
   const result = await pool.query("SELECT * FROM admin_products ORDER BY created_at DESC, name ASC");
   return result.rows.map(rowToProduct);
 }
 
 export async function getProductFromDb(id: string): Promise<Product | undefined> {
-  await ensureProductsTable();
   const result = await pool.query("SELECT * FROM admin_products WHERE id = $1", [id]);
   return result.rows[0] ? rowToProduct(result.rows[0]) : undefined;
 }
 
-export async function upsertProduct(product: Product): Promise<Product> {
-  await ensureProductsTable();
-  const result = await pool.query(
+/** Removes photos that a product stopped using, unless another product still shows them. */
+async function deleteUnusedPhotos(images: string[], db: Pool | PoolClient) {
+  for (const path of images.filter((image) => image.startsWith("/photos/"))) {
+    await db.query(
+      "DELETE FROM product_photos WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM admin_products WHERE $2 = ANY(images))",
+      [path.slice("/photos/".length), path]
+    );
+  }
+}
+
+export async function upsertProduct(product: Product, db: Pool | PoolClient = pool): Promise<Product> {
+  const previous = await db.query<{ images: string[] }>("SELECT images FROM admin_products WHERE id = $1", [product.id]);
+  const result = await db.query(
     `
       INSERT INTO admin_products (
         id, name, category, sub_category, metal, purity_kt, gross_weight, net_weight,
@@ -139,11 +107,14 @@ export async function upsertProduct(product: Product): Promise<Product> {
     ]
   );
 
+  const removed = (previous.rows[0]?.images || []).filter((image) => !product.images.includes(image));
+  await deleteUnusedPhotos(removed, db);
   return rowToProduct(result.rows[0]);
 }
 
 export async function deleteProductFromDb(id: string): Promise<boolean> {
-  await ensureProductsTable();
-  const result = await pool.query("DELETE FROM admin_products WHERE id = $1", [id]);
-  return (result.rowCount || 0) > 0;
+  const result = await pool.query<{ images: string[] }>("DELETE FROM admin_products WHERE id = $1 RETURNING images", [id]);
+  if (!result.rows[0]) return false;
+  await deleteUnusedPhotos(result.rows[0].images, pool);
+  return true;
 }

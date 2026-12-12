@@ -63,14 +63,28 @@ Admin URL:
 http://127.0.0.1:5174
 ```
 
-Demo admin login:
+## Admin Sign-in
 
-```text
-Mobile: 9876543210
-Password: admin@123
+There is one admin. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters) where the API runs: `services/api/.env` on your PC, or the environment settings of the host. The account is created when the API starts. To change the email or password, change the setting and restart the API. Never put them in the code.
+
+Everyone else creates a customer account. Customers see products, rates, showrooms and their own orders.
+
+## Product Photos
+
+Sign in as admin, open **Products**, choose **Edit** or **Create new**, and add photos. They are made smaller in the browser and stored in the database, so a backup of the database includes them.
+
+## Deploying
+
+The website and the API must be updated together. Set `VITE_API_URL` to the API address when building the website. On its first start, this version of the API moves existing orders and photos into new tables, so back up the database first.
+
+## API Tests
+
+These need an empty throwaway database, never the real one:
+
+```powershell
+$env:TEST_DATABASE_URL = "postgresql://..."
+npm --workspace services/api test
 ```
-
-Any other 10 digit mobile number with a 4+ character password can log in as a read-only viewer. Viewers can see every module but cannot create, edit, delete, reset data, save rates, or place orders.
 
 ## Module Workflow
 

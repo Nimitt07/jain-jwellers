@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   ChartNoAxesCombined,
@@ -21,6 +21,8 @@ import {
   type GoldRate,
   type Product
 } from "@jain-jewellers/shared";
+import { api, ApiError, errorMessage, loadSession, saveSession, type Session, type SessionUser } from "../lib/api";
+import { isRealPhoto, photoUrl, preparePhoto, uploadPhoto, type PreparedPhoto } from "../lib/photos";
 
 const modules = [
   { id: "dashboard", label: "Analytics", icon: ChartNoAxesCombined },
@@ -33,6 +35,8 @@ const modules = [
   { id: "users", label: "Users & Loyalty", icon: Users }
 ] as const;
 
+const customerModules: ModuleId[] = ["products", "orders", "rates", "showrooms"];
+
 type ModuleId = (typeof modules)[number]["id"];
 type CartLine = { productId: string; qty: number };
 type Order = { id: string; customer: string; phone: string; productId: string; qty: number; payment: string; status: string; total: number; date: string; paymentRef?: string; userId?: string; userEmail?: string };
@@ -44,13 +48,9 @@ type AnalyticsNote = { id: string; title: string; metric: string; value: string;
 
 type GenericItem = Scheme | Showroom | NotificationItem | UserRecord | AnalyticsNote;
 type GenericModule = "dashboard" | "schemes" | "showrooms" | "notifications" | "users";
-type SessionUser = { id: string; name: string; phone: string; email: string; city: string; provider: string; role: Role };
 
-const ADMIN_MOBILE = "9876543210";
-const ADMIN_PASSWORD = "admin@123";
-const API_BASE_URL = (import.meta.env.VITE_API_URL || "https://jain-jwellers.onrender.com").replace(/\/$/, "");
 const PAYMENT_QR_URL = "/images/payments/phonepe-qr.png";
-type Role = "admin" | "viewer";
+const MAX_PHOTOS = 10;
 
 const productTemplate: Product = {
   id: "",
@@ -75,7 +75,6 @@ const productTemplate: Product = {
   createdAt: new Date().toISOString()
 };
 
-const defaultOrders: Order[] = [];
 const defaultSchemes: Scheme[] = [
   { id: "SCH-001", customer: "Aarav Sharma", plan: "Golden Bloom", monthlyAmount: 15000, paid: 5, maturityDate: "2026-12-25", status: "Active" },
   { id: "SCH-002", customer: "Meera Jain", plan: "Golden Glow", monthlyAmount: 10000, paid: 8, maturityDate: "2026-09-15", status: "Active" }
@@ -97,78 +96,65 @@ const defaultAnalytics: AnalyticsNote[] = [
 ];
 
 export function App() {
-  const [sessionUser, setSessionUser] = useState<SessionUser | null>(() => readJson("jj-session-user", null));
-  const [role, setRole] = useState<Role | null>(() => {
-    const saved = localStorage.getItem("jj-admin-role");
-    return saved === "admin" || saved === "viewer" ? saved : null;
-  });
-  const [active, setActive] = useState<ModuleId>("dashboard");
-  const [products, setProducts] = useState<Product[]>(() => readJson("jj-products", seedProducts));
+  const [session, setSession] = useState<Session | null>(loadSession);
+  const sessionUser = session?.user ?? null;
+  const isAdmin = sessionUser?.role === "admin";
+  const [active, setActive] = useState<ModuleId>(isAdmin ? "dashboard" : "products");
+  const [products, setProducts] = useState<Product[]>(() => readJson("jj-products", []));
   const [rate, setRate] = useState<GoldRate>(() => ({ ...currentDemoRate, ...readJson("jj-rate", currentDemoRate) }));
   const [cart, setCart] = useState<CartLine[]>(() => readJson("jj-cart", []));
-  const [orders, setOrders] = useState<Order[]>(() => (
-    role === "admin" ? readJson("jj-orders", defaultOrders) : readJson(getUserOrdersKey(sessionUser), [])
-  ));
-  const [schemes, setSchemes] = useState<Scheme[]>(() => readJson("jj-schemes", defaultSchemes));
-  const [showrooms, setShowrooms] = useState<Showroom[]>(() => readJson("jj-showrooms", defaultShowrooms));
-  const [notifications, setNotifications] = useState<NotificationItem[]>(() => readJson("jj-notifications", defaultNotifications));
-  const [users, setUsers] = useState<UserRecord[]>(() => readJson("jj-users", defaultUsers));
-  const [analytics, setAnalytics] = useState<AnalyticsNote[]>(() => readJson("jj-analytics", defaultAnalytics));
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [schemes, setSchemes] = useState<Scheme[]>([]);
+  const [showrooms, setShowrooms] = useState<Showroom[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [users, setUsers] = useState<UserRecord[]>([]);
+  const [analytics, setAnalytics] = useState<AnalyticsNote[]>([]);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [editingGeneric, setEditingGeneric] = useState<{ module: GenericModule; item: GenericItem } | null>(null);
   const [placingOrder, setPlacingOrder] = useState<Order | null>(null);
-  const [notice, setNotice] = useState("Welcome to Jain Jewellers admin.");
+  const [notice, setNotice] = useState("Loading the latest products and rates...");
   const [cartOpen, setCartOpen] = useState(false);
-  const isAdmin = role === "admin";
+  const [loginMessage, setLoginMessage] = useState("");
 
   useEffect(() => {
+    if (!session) return;
     let cancelled = false;
 
     async function loadSharedData() {
       try {
-        const [productsResponse, rateResponse, ordersData, analyticsData, schemesData, showroomsData, notificationsData, usersData] = await Promise.all([
-          fetch(`${API_BASE_URL}/products`),
-          fetch(`${API_BASE_URL}/gold-rates/current?city=${encodeURIComponent(rate.city)}`),
-          fetchAdminData("orders"),
-          fetchAdminData("dashboard"),
-          fetchAdminData("schemes"),
-          fetchAdminData("showrooms"),
-          fetchAdminData("notifications"),
-          fetchAdminData("users")
+        const [productsData, rateData, showroomsData, ordersData] = await Promise.all([
+          api<{ products: Product[] }>("/products"),
+          api<{ rate: GoldRate }>(`/gold-rates/current?city=${encodeURIComponent(rate.city)}`),
+          fetchAdminData<Showroom>("showrooms"),
+          api<{ orders: Order[] }>("/orders")
         ]);
+        if (cancelled) return;
+        setProducts(productsData.products);
+        saveJson("jj-products", productsData.products);
+        setRate(rateData.rate);
+        saveJson("jj-rate", rateData.rate);
+        setShowrooms(showroomsData);
+        setOrders(ordersData.orders);
 
-        if (!productsResponse.ok) throw new Error(`Products API returned ${productsResponse.status}`);
-        if (!rateResponse.ok) throw new Error(`Rates API returned ${rateResponse.status}`);
-
-        const productsData = await productsResponse.json() as { products: Product[] };
-        const rateData = await rateResponse.json() as { rate: GoldRate };
-
-        if (!cancelled) {
-          if (Array.isArray(productsData.products)) {
-            setProducts(productsData.products);
-            localStorage.setItem("jj-products", JSON.stringify(productsData.products));
-          }
-          if (rateData.rate) {
-            setRate(rateData.rate);
-            localStorage.setItem("jj-rate", JSON.stringify(rateData.rate));
-          }
-          if (isAdmin) {
-            applyOrPublishSharedItems("orders", "jj-orders", defaultOrders, ordersData, setOrders, setNotice, true);
-          } else {
-            applyUserOrders(ordersData, sessionUser, setOrders);
-          }
-          applyOrPublishSharedItems("dashboard", "jj-analytics", defaultAnalytics, analyticsData, setAnalytics, setNotice, isAdmin);
-          applyOrPublishSharedItems("schemes", "jj-schemes", defaultSchemes, schemesData, setSchemes, setNotice, isAdmin);
-          applyOrPublishSharedItems("showrooms", "jj-showrooms", defaultShowrooms, showroomsData, setShowrooms, setNotice, isAdmin);
-          applyOrPublishSharedItems("notifications", "jj-notifications", defaultNotifications, notificationsData, setNotifications, setNotice, isAdmin);
-          applyOrPublishSharedItems("users", "jj-users", defaultUsers, usersData, setUsers, setNotice, isAdmin);
-          setNotice("Shared admin data loaded from database.");
+        if (isAdmin) {
+          const [analyticsData, schemesData, notificationsData, usersData] = await Promise.all([
+            fetchAdminData<AnalyticsNote>("dashboard"),
+            fetchAdminData<Scheme>("schemes"),
+            fetchAdminData<NotificationItem>("notifications"),
+            fetchAdminData<UserRecord>("users")
+          ]);
+          if (cancelled) return;
+          setAnalytics(analyticsData);
+          setSchemes(schemesData);
+          setNotifications(notificationsData);
+          setUsers(usersData);
+        } else {
+          removeOldSharedRecords();
         }
-      } catch {
-        if (!cancelled) {
-          setNotice("Using cached admin data. Backend may be waking up.");
-        }
+        setNotice(isAdmin ? "Shop data loaded." : `Welcome, ${session?.user.name}.`);
+      } catch (error) {
+        if (!cancelled) reportError(error);
       }
     }
 
@@ -176,7 +162,31 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin, rate.city, sessionUser]);
+  }, [isAdmin, rate.city, session]);
+
+  function signOut(message?: string) {
+    void api("/auth/logout", { method: "POST" }).catch(() => undefined);
+    saveSession(null);
+    setSession(null);
+    setOrders([]);
+    setSchemes([]);
+    setNotifications([]);
+    setUsers([]);
+    setAnalytics([]);
+    setEditingProduct(null);
+    setDetailProduct(null);
+    setEditingGeneric(null);
+    setPlacingOrder(null);
+    setLoginMessage(message || "");
+  }
+
+  function reportError(error: unknown, prefix = "") {
+    if (error instanceof ApiError && error.status === 401) {
+      signOut("Your session has ended. Please sign in again.");
+      return;
+    }
+    setNotice(prefix + errorMessage(error));
+  }
 
   const totals = useMemo(() => {
     const inventoryValue = products.reduce(
@@ -198,60 +208,64 @@ export function App() {
     };
   }, [cart, orders, products, rate, schemes]);
 
+  /** Saves one product and only updates the screen once the server has accepted it. */
+  async function saveProduct(product: Product) {
+    const { product: saved } = await api<{ product: Product }>(`/products/${encodeURIComponent(product.id)}`, { method: "PUT", body: product });
+    const next = products.some((item) => item.id === saved.id)
+      ? products.map((item) => item.id === saved.id ? saved : item)
+      : [saved, ...products];
+    setProducts(next);
+    saveJson("jj-products", next);
+    setNotice(`${saved.name} saved. It is now on the website.`);
+  }
+
   function persistProducts(next: Product[]) {
     if (!isAdmin) return;
     const previous = products;
     setProducts(next);
-    localStorage.setItem("jj-products", JSON.stringify(next));
-    void syncProductsToApi(previous, next, setNotice);
+    saveJson("jj-products", next);
+    void syncProductsToApi(previous, next).catch((error) => reportError(error, "The product change was not saved. "));
   }
 
   function persistRate(next: GoldRate) {
     if (!isAdmin) return;
+    const previous = rate;
     setRate(next);
-    localStorage.setItem("jj-rate", JSON.stringify(next));
-    void syncRateToApi(next, setNotice);
+    api("/gold-rates/override", { method: "POST", body: next })
+      .then(() => {
+        saveJson("jj-rate", next);
+        setNotice("Today's gold and silver rates are saved. All prices are updated.");
+      })
+      .catch((error) => {
+        setRate(previous);
+        reportError(error, "The rates were not saved. ");
+      });
   }
 
   function persistCart(next: CartLine[]) {
     setCart(next);
-    localStorage.setItem("jj-cart", JSON.stringify(next));
+    saveJson("jj-cart", next);
   }
 
-  function persistOrders(next: Order[]) {
-    setOrders(next);
-    if (isAdmin) {
-      localStorage.setItem("jj-orders", JSON.stringify(next));
-      void syncAdminData("orders", next, setNotice);
-    } else {
-      localStorage.setItem(getUserOrdersKey(sessionUser), JSON.stringify(next));
-      void syncCustomerOrdersToApi(next, sessionUser, setNotice);
+  async function deleteOrder(orderId: string) {
+    try {
+      await api(`/orders/${encodeURIComponent(orderId)}`, { method: "DELETE" });
+      setOrders((current) => current.filter((order) => order.id !== orderId));
+      setNotice(`Order ${orderId} deleted.`);
+    } catch (error) {
+      reportError(error, "The order was not deleted. ");
     }
   }
 
   function persistGeneric(module: GenericModule, items: GenericItem[]) {
     if (!isAdmin) return;
-    if (module === "dashboard") {
-      setAnalytics(items as AnalyticsNote[]);
-      localStorage.setItem("jj-analytics", JSON.stringify(items));
-    }
-    if (module === "schemes") {
-      setSchemes(items as Scheme[]);
-      localStorage.setItem("jj-schemes", JSON.stringify(items));
-    }
-    if (module === "showrooms") {
-      setShowrooms(items as Showroom[]);
-      localStorage.setItem("jj-showrooms", JSON.stringify(items));
-    }
-    if (module === "notifications") {
-      setNotifications(items as NotificationItem[]);
-      localStorage.setItem("jj-notifications", JSON.stringify(items));
-    }
-    if (module === "users") {
-      setUsers(items as UserRecord[]);
-      localStorage.setItem("jj-users", JSON.stringify(items));
-    }
-    void syncAdminData(module, items, setNotice);
+    if (module === "dashboard") setAnalytics(items as AnalyticsNote[]);
+    if (module === "schemes") setSchemes(items as Scheme[]);
+    if (module === "showrooms") setShowrooms(items as Showroom[]);
+    if (module === "notifications") setNotifications(items as NotificationItem[]);
+    if (module === "users") setUsers(items as UserRecord[]);
+    api(`/admin-data/${module}`, { method: "PUT", body: { items } })
+      .catch((error) => reportError(error, `${genericTitle(module)} was not saved. `));
   }
 
   function addToCart(productId: string) {
@@ -281,8 +295,8 @@ export function App() {
       return;
     }
     if (active === "products") {
-      setEditingProduct({ ...productTemplate, id: createProductId(products), hallmarkId: `HUID-JJ${Date.now().toString().slice(-6)}` });
-      setNotice("Fill product details, including image, and save.");
+      setEditingProduct({ ...productTemplate, id: newId("JJ"), createdAt: new Date().toISOString(), hallmarkId: `HUID-JJ${Date.now().toString().slice(-6)}` });
+      setNotice("Fill product details, add photos of the piece, and save.");
       return;
     }
     if (active === "rates") {
@@ -317,23 +331,33 @@ export function App() {
     setNotice("Record deleted.");
   }
 
-  function placeOrder(order: Order) {
-    const orderToSave = isAdmin ? order : { ...order, userId: sessionUser?.id, userEmail: sessionUser?.email };
-    const existingOrder = orders.some((item) => item.id === orderToSave.id);
-    persistOrders(existingOrder ? orders.map((item) => item.id === orderToSave.id ? orderToSave : item) : [orderToSave, ...orders]);
-    if (isAdmin) {
-      persistProducts(products.map((product) => (
-        product.id === orderToSave.productId && !existingOrder
-          ? { ...product, stockQty: Math.max(0, product.stockQty - orderToSave.qty) }
-          : product
-      )));
+  async function placeOrder(order: Order) {
+    const existingOrder = orders.some((item) => item.id === order.id);
+    try {
+      const { order: saved } = isAdmin
+        ? await api<{ order: Order }>(`/orders/${encodeURIComponent(order.id)}`, { method: "PUT", body: order })
+        : await api<{ order: Order }>("/orders", {
+          method: "POST",
+          body: { customer: order.customer, phone: order.phone, productId: order.productId, qty: order.qty, paymentRef: order.paymentRef }
+        });
+      setOrders((current) => existingOrder ? current.map((item) => item.id === saved.id ? saved : item) : [saved, ...current]);
+      if (isAdmin && !existingOrder) {
+        persistProducts(products.map((product) => (
+          product.id === saved.productId ? { ...product, stockQty: Math.max(0, product.stockQty - saved.qty) } : product
+        )));
+      }
+      setPlacingOrder(null);
+      setActive("orders");
+      setNotice(isAdmin
+        ? `Order ${saved.id} saved.`
+        : `Order ${saved.id} received, total ${formatINR(saved.total)}. We will confirm it after checking your payment.`);
+    } catch (error) {
+      // The form stays open, so the customer does not lose the payment number they typed.
+      reportError(error, "The order was not saved. ");
     }
-    setPlacingOrder(null);
-    setActive("orders");
-    setNotice(isAdmin ? `Order ${orderToSave.id} saved to order database.` : `Order ${orderToSave.id} saved to your account.`);
   }
 
-  function placeCartOrder(customer = "Walk-in Customer", phone = "9999999999") {
+  async function placeCartOrder(customer = "Walk-in Customer", phone = "9999999999") {
     if (!cart.length) {
       setNotice("Cart is empty.");
       return;
@@ -352,16 +376,16 @@ export function App() {
       return;
     }
     const today = new Date().toISOString().slice(0, 10);
-    const newOrders = cart.flatMap((line, index) => {
+    const newOrders = cart.flatMap((line) => {
       const product = products.find((item) => item.id === line.productId);
       if (!product) return [];
       return [{
-        id: `ORD-${Date.now().toString().slice(-6)}-${index + 1}`,
-        customer: isAdmin ? customer : sessionUser?.name || "My order",
-        phone: isAdmin ? phone : sessionUser?.phone || "Local customer",
+        id: newId("ORD"),
+        customer,
+        phone,
         productId: product.id,
         qty: line.qty,
-        payment: isAdmin ? "UPI" : "Pending",
+        payment: "UPI",
         status: "Placed",
         total: calculateProductPrice(product, rate).total * line.qty,
         date: today
@@ -371,22 +395,23 @@ export function App() {
       setNotice("No valid cart products found.");
       return;
     }
-    persistOrders([...newOrders, ...orders]);
-    if (isAdmin) {
-      persistProducts(products.map((product) => {
-        const orderedQty = cart
-          .filter((line) => line.productId === product.id)
-          .reduce((sum, line) => sum + line.qty, 0);
-        return orderedQty ? { ...product, stockQty: Math.max(0, product.stockQty - orderedQty) } : product;
-      }));
+    try {
+      await Promise.all(newOrders.map((order) => api(`/orders/${order.id}`, { method: "PUT", body: order })));
+    } catch (error) {
+      reportError(error, "Some orders may not be saved. Refresh and check the order list. ");
+      return;
     }
+    setOrders((current) => [...newOrders, ...current]);
+    persistProducts(products.map((product) => {
+      const orderedQty = cart
+        .filter((line) => line.productId === product.id)
+        .reduce((sum, line) => sum + line.qty, 0);
+      return orderedQty ? { ...product, stockQty: Math.max(0, product.stockQty - orderedQty) } : product;
+    }));
     persistCart([]);
     setCartOpen(false);
     setActive("orders");
-    setNotice(isAdmin
-      ? `${newOrders.length} order record${newOrders.length > 1 ? "s" : ""} saved to order database.`
-      : `${newOrders.length} local order${newOrders.length > 1 ? "s" : ""} saved on this device.`
-    );
+    setNotice(`${newOrders.length} order${newOrders.length > 1 ? "s" : ""} saved.`);
   }
 
   function downloadCsv() {
@@ -417,10 +442,10 @@ export function App() {
       setNotice("Only admin can reset data.");
       return;
     }
+    if (!window.confirm("This replaces ALL your products, photos, rates and records with sample data, and cannot be undone. Orders are kept. Continue?")) return;
     persistProducts(seedProducts);
     persistRate(currentDemoRate);
     persistCart([]);
-    persistOrders(defaultOrders);
     persistGeneric("dashboard", defaultAnalytics);
     persistGeneric("schemes", defaultSchemes);
     persistGeneric("showrooms", defaultShowrooms);
@@ -430,19 +455,18 @@ export function App() {
     setDetailProduct(null);
     setEditingGeneric(null);
     setPlacingOrder(null);
-    setNotice("Demo data reset with corrected products, images and management records.");
+    setNotice("Sample data loaded.");
   }
 
-  function handleLogin(nextRole: Role, user: SessionUser) {
-    localStorage.setItem("jj-admin-role", nextRole);
-    localStorage.setItem("jj-session-user", JSON.stringify(user));
-    setSessionUser(user);
-    setOrders(nextRole === "admin" ? readJson("jj-orders", defaultOrders) : readJson(getUserOrdersKey(user), []));
-    setRole(nextRole);
+  function handleLogin(next: Session) {
+    saveSession(next);
+    setSession(next);
+    setLoginMessage("");
+    setActive(next.user.role === "admin" ? "dashboard" : "products");
   }
 
-  if (!role) {
-    return <LoginScreen onLogin={handleLogin} />;
+  if (!session) {
+    return <LoginScreen message={loginMessage} onLogin={handleLogin} />;
   }
 
   return (
@@ -456,7 +480,7 @@ export function App() {
           </div>
         </div>
         <nav className="nav" aria-label="Admin modules">
-          {modules.map((module) => {
+          {modules.filter((module) => isAdmin || customerModules.includes(module.id)).map((module) => {
             const Icon = module.icon;
             return (
               <button
@@ -481,24 +505,18 @@ export function App() {
       <main className="main">
         <div className="topline">
           <div>
-            <p className="eyebrow">Admin panel</p>
+            <p className="eyebrow">{isAdmin ? "Admin panel" : "Jain Jewellers"}</p>
             <h1>{modules.find((module) => module.id === active)?.label}</h1>
             <p className="subtext">{isAdmin ? "Admin access: create, edit and delete enabled." : "Customer access: browse, add to cart and view your own orders."}</p>
           </div>
           <div className="toolbar">
             <button className="button ghost" onClick={downloadCsv} type="button"><Download size={16} /> CSV</button>
             <button className="button" disabled={!isAdmin && active !== "orders"} onClick={handleCreateNew} type="button">Create new</button>
-            <button className="button ghost" disabled={!isAdmin} onClick={resetDemoData} type="button">Reset data</button>
+            {isAdmin ? <button className="button ghost" onClick={resetDemoData} type="button">Reset data</button> : null}
             <button className="button ghost" onClick={() => setCartOpen(true)} type="button">
               <ShoppingBag size={16} /> Cart {totals.cartCount}
             </button>
-            <button className="button ghost" onClick={() => {
-              localStorage.removeItem("jj-admin-role");
-              localStorage.removeItem("jj-session-user");
-              setSessionUser(null);
-              setOrders([]);
-              setRole(null);
-            }} type="button">
+            <button className="button ghost" onClick={() => signOut()} type="button">
               <LogOut size={16} /> Logout
             </button>
           </div>
@@ -521,6 +539,7 @@ export function App() {
             sessionUser={sessionUser}
             setActive={setActive}
             setPlacingOrder={setPlacingOrder}
+            saveProduct={saveProduct}
             setProducts={persistProducts}
             isAdmin={isAdmin}
           />
@@ -532,9 +551,8 @@ export function App() {
             placingOrder={placingOrder}
             products={products}
             rate={rate}
-            setOrders={persistOrders}
+            deleteOrder={deleteOrder}
             setPlacingOrder={setPlacingOrder}
-            setNotice={setNotice}
             isAdmin={isAdmin}
           />
         ) : null}
@@ -567,7 +585,7 @@ export function App() {
       />
 
       {detailProduct ? (
-        <ProductDetail product={detailProduct} rate={rate} onClose={() => setDetailProduct(null)} onEdit={() => {
+        <ProductDetail isAdmin={isAdmin} product={detailProduct} rate={rate} onClose={() => setDetailProduct(null)} onEdit={() => {
           setEditingProduct(detailProduct);
           setDetailProduct(null);
         }} />
@@ -576,73 +594,32 @@ export function App() {
   );
 }
 
-function LoginScreen({ onLogin }: { onLogin: (role: Role, user: SessionUser) => void }) {
+function LoginScreen({ message, onLogin }: { message: string; onLogin: (session: Session) => void }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [city, setCity] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+  const [error, setError] = useState(message);
+  const [busy, setBusy] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
-    const normalizedPhone = phone.replace(/\D/g, "");
-    const normalizedIdentifier = email.replace(/\D/g, "");
-    const adminMobile = mode === "signin" ? normalizedIdentifier : normalizedPhone;
-    if (adminMobile === ADMIN_MOBILE && password === ADMIN_PASSWORD) {
-      onLogin("admin", {
-        id: "ADMIN",
-        name: "Jain Jewellers Admin",
-        phone: adminMobile,
-        email: "admin@jainjewellers.local",
-        city: "",
-        provider: "password",
-        role: "admin"
-      });
-      return;
-    }
-
+    setBusy(true);
     try {
-      const endpoint = mode === "signup" ? "register" : "login";
-      const response = await fetch(`${API_BASE_URL}/auth/${endpoint}`, {
+      const session = await api<Session>(mode === "signup" ? "/auth/register" : "/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(mode === "signup"
-          ? { name, phone: normalizedPhone, email, city, password }
-          : { email, password }
-        )
+        body: mode === "signup"
+          ? { name, phone: phone.replace(/\D/g, ""), email: email.trim(), city, password }
+          : { email: email.trim(), password }
       });
-      const data = await response.json() as { user?: SessionUser; error?: string };
-      if (!response.ok || !data.user) throw new Error(data.error || "Login failed");
-      onLogin("viewer", { ...data.user, role: "viewer" });
+      if (!session.token) throw new Error("The server needs to be updated before anyone can sign in.");
+      onLogin(session);
     } catch (loginError) {
-      setError(loginError instanceof Error ? loginError.message : "Unable to sign in.");
-    }
-  }
-
-  async function googleSignIn() {
-    setError("");
-    if (!googleClientId) {
-      setError("Google sign-in needs VITE_GOOGLE_CLIENT_ID in Vercel. Use email sign-in for now.");
-      return;
-    }
-    const googleEmail = prompt("Enter the Google account email to continue setup:");
-    if (!googleEmail) return;
-    const googleName = prompt("Enter your name:") || googleEmail.split("@")[0];
-    try {
-      const response = await fetch(`${API_BASE_URL}/auth/google`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: googleName, email: googleEmail })
-      });
-      const data = await response.json() as { user?: SessionUser; error?: string };
-      if (!response.ok || !data.user) throw new Error(data.error || "Google login failed");
-      onLogin("viewer", { ...data.user, role: "viewer" });
-    } catch (loginError) {
-      setError(loginError instanceof Error ? loginError.message : "Unable to sign in with Google.");
+      setError(errorMessage(loginError));
+      setBusy(false);
     }
   }
 
@@ -670,15 +647,14 @@ function LoginScreen({ onLogin }: { onLogin: (role: Role, user: SessionUser) => 
             </label>
           </>
         ) : null}
-        <label>{mode === "signin" ? "Email or admin mobile" : "Email"}
-          <input inputMode={mode === "signin" ? "text" : "email"} onChange={(event) => setEmail(event.target.value)} placeholder={mode === "signin" ? "Email or admin mobile" : "you@example.com"} value={email} />
+        <label>Email
+          <input autoComplete="email" inputMode="email" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required type="email" value={email} />
         </label>
         <label>Password
-          <input onChange={(event) => setPassword(event.target.value)} placeholder="Enter password" type="password" value={password} />
+          <input onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={mode === "signup" ? 8 : undefined} placeholder={mode === "signup" ? "At least 8 characters" : "Enter password"} required type="password" value={password} />
         </label>
         {error ? <div className="error">{error}</div> : null}
-        <button className="button" type="submit">{mode === "signup" ? "Create account" : "Sign in"}</button>
-        <button className="button ghost" onClick={googleSignIn} type="button">Continue with Google</button>
+        <button className="button" disabled={busy} type="submit">{busy ? "Please wait..." : mode === "signup" ? "Create account" : "Sign in"}</button>
       </form>
     </main>
   );
@@ -736,6 +712,7 @@ function Products({
   sessionUser,
   setActive,
   setPlacingOrder,
+  saveProduct,
   setProducts,
   isAdmin
 }: {
@@ -750,6 +727,7 @@ function Products({
   sessionUser: SessionUser | null;
   setActive: (module: ModuleId) => void;
   setPlacingOrder: (order: Order) => void;
+  saveProduct: (product: Product) => Promise<void>;
   setProducts: (products: Product[]) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -763,6 +741,7 @@ function Products({
       return;
     }
     const product = products.find((item) => item.id === productId);
+    if (!window.confirm(`Delete ${product?.name || "this product"} and its photos? This cannot be undone.`)) return;
     setProducts(products.filter((item) => item.id !== productId));
     setNotice(`${product?.name || "Product"} deleted.`);
   }
@@ -771,16 +750,11 @@ function Products({
     <>
       {editingProduct ? (
         <ProductForm
+          key={editingProduct.id}
           onCancel={() => setEditingProduct(null)}
-          onSave={(product) => {
-            if (!isAdmin) {
-              setNotice("Only admin can edit products.");
-              return;
-            }
-            const exists = products.some((item) => item.id === product.id);
-            setProducts(exists ? products.map((item) => item.id === product.id ? product : item) : [product, ...products]);
+          onSave={async (product) => {
+            await saveProduct(product);
             setEditingProduct(null);
-            setNotice(`${product.name} saved successfully.`);
           }}
           product={editingProduct}
         />
@@ -789,8 +763,8 @@ function Products({
       <section className="panel">
         <div className="panel-header">
           <div>
-            <h2>Product management</h2>
-            <p className="subtext">Click a product name/image to see details, reviews and price breakup.</p>
+            <h2>{isAdmin ? "Product management" : "Our jewellery"}</h2>
+            <p className="subtext">Click a product name/image to see photos, details and price breakup.</p>
           </div>
           <input className="search" onChange={(event) => setQuery(event.target.value)} placeholder="Search products" value={query} />
         </div>
@@ -816,7 +790,7 @@ function Products({
                   <tr key={product.id}>
                     <td>
                       <button className="product-cell product-link" onClick={() => setDetailProduct(product)} type="button">
-                        <img className="product-thumb" src={getProductImage(product)} alt={product.name} />
+                        <img className="product-thumb" loading="lazy" src={getProductImage(product, "thumb")} alt={product.name} />
                         <span>
                           <strong>{product.name}</strong><br />
                           <em>{product.collectionName}</em>
@@ -837,7 +811,7 @@ function Products({
                           setPlacingOrder(createOrderDraft(product, rate, isAdmin, sessionUser));
                           setActive("orders");
                         }} type="button">Order</button>
-                        <button className="small-button" disabled={!isAdmin} onClick={() => setEditingProduct(product)} type="button">Edit</button>
+                        {isAdmin ? <button className="small-button" onClick={() => setEditingProduct(product)} type="button">Edit</button> : null}
                         {isAdmin ? (
                           <button className="small-button danger" onClick={() => deleteProduct(product.id)} type="button"><Trash2 size={14} /></button>
                         ) : null}
@@ -854,32 +828,64 @@ function Products({
   );
 }
 
-function ProductForm({ onCancel, onSave, product }: { onCancel: () => void; onSave: (product: Product) => void; product: Product }) {
+/** A photo already on the server has a path. A newly chosen one is uploaded when the product is saved. */
+type FormPhoto = { path: string } | { upload: PreparedPhoto };
+
+function ProductForm({ onCancel, onSave, product }: { onCancel: () => void; onSave: (product: Product) => Promise<void>; product: Product }) {
   const [draft, setDraft] = useState<Product>(product);
+  const [photos, setPhotos] = useState<FormPhoto[]>(() => product.images.filter(isRealPhoto).map((path) => ({ path })));
+  const [busy, setBusy] = useState<"" | "reading" | "saving">("");
+  const [error, setError] = useState("");
 
   function setField<K extends keyof Product>(key: K, value: Product[K]) {
     setDraft((current) => ({ ...current, [key]: value }));
   }
 
-  function handleImageUpload(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const image = String(reader.result);
-      setDraft((current) => ({ ...current, images: [image, ...current.images.filter((item) => item !== image)] }));
-    };
-    reader.readAsDataURL(file);
+  async function addPhotos(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!files.length) return;
+    const room = MAX_PHOTOS - photos.length;
+    const problems = files.length > room ? [`Each product can have up to ${MAX_PHOTOS} photos.`] : [];
+    setBusy("reading");
+    for (const file of files.slice(0, room)) {
+      try {
+        const upload = await preparePhoto(file);
+        setPhotos((current) => [...current, { upload }]);
+      } catch (photoError) {
+        problems.push(errorMessage(photoError));
+      }
+    }
+    setError(problems.join(" "));
+    setBusy("");
   }
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
-    onSave({
-      ...draft,
-      metal: draft.category === "Silver" ? "silver" : draft.category === "Platinum" ? "platinum" : draft.category === "Gemstone" ? "gemstone" : draft.category === "Diamond" ? "diamond" : "gold",
-      images: draft.images.length ? draft.images : [`/images/products/${draft.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.jpg`],
-      createdAt: draft.createdAt || new Date().toISOString()
-    });
+    setError("");
+    setBusy("saving");
+    try {
+      const images: string[] = [];
+      for (const [index, photo] of photos.entries()) {
+        if ("path" in photo) {
+          images.push(photo.path);
+          continue;
+        }
+        const path = await uploadPhoto(photo.upload);
+        images.push(path);
+        // Remember it, so pressing Save again after an error does not upload it twice.
+        setPhotos((current) => current.map((item, position) => position === index ? { path } : item));
+      }
+      await onSave({
+        ...draft,
+        metal: draft.category === "Silver" ? "silver" : draft.category === "Platinum" ? "platinum" : draft.category === "Gemstone" ? "gemstone" : draft.category === "Diamond" ? "diamond" : "gold",
+        images,
+        createdAt: draft.createdAt || new Date().toISOString()
+      });
+    } catch (saveError) {
+      setError(`Not saved. ${errorMessage(saveError)}`);
+      setBusy("");
+    }
   }
 
   return (
@@ -888,16 +894,33 @@ function ProductForm({ onCancel, onSave, product }: { onCancel: () => void; onSa
         <h2>{product.name ? "Product details" : "New product"}</h2>
         <div className="toolbar">
           <button className="button ghost" onClick={onCancel} type="button">Cancel</button>
-          <button className="button" type="submit">Save product</button>
+          <button className="button" disabled={busy !== ""} type="submit">{busy === "saving" ? "Saving..." : "Save product"}</button>
         </div>
       </div>
+      {error ? <div className="error form-error" role="alert">{error}</div> : null}
       <div className="product-editor">
         <div className="image-uploader">
-          <img className="image-preview" src={getProductImage(draft)} alt={`${draft.name || "Product"} preview`} />
-          <label>Product image
-            <input accept="image/*" onChange={handleImageUpload} type="file" />
+          {photos.length ? (
+            <ul className="photo-list">
+              {photos.map((photo, index) => (
+                <li key={"path" in photo ? photo.path : photo.upload.thumbnail}>
+                  <img src={"path" in photo ? photoUrl(photo.path, "thumb") : photo.upload.thumbnail} alt={`${draft.name || "Product"} photo ${index + 1}`} />
+                  <div className="row-actions">
+                    {index === 0 ? <span className="status-pill">Main</span> : (
+                      <button className="small-button" disabled={busy !== ""} onClick={() => setPhotos((current) => [photo, ...current.filter((item) => item !== photo)])} type="button">Make main</button>
+                    )}
+                    <button aria-label={`Remove photo ${index + 1}`} className="small-button danger" disabled={busy !== ""} onClick={() => setPhotos((current) => current.filter((item) => item !== photo))} type="button"><Trash2 size={14} /></button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <img className="image-preview" src={productImage(draft)} alt="Sample drawing, shown until you add a photo" />
+          )}
+          <label>{busy === "reading" ? "Preparing photos..." : "Add photos of this piece"}
+            <input accept="image/*" disabled={busy !== "" || photos.length >= MAX_PHOTOS} multiple onChange={addPhotos} type="file" />
           </label>
-          <button className="small-button" onClick={() => setField("images", [])} type="button">Use generated image</button>
+          <p className="subtext">JPG or PNG, up to {MAX_PHOTOS}. Large photos are made smaller for you. Customers see the main photo first.</p>
         </div>
         <div className="form-grid no-pad">
           <label>Name
@@ -961,7 +984,9 @@ function ProductForm({ onCancel, onSave, product }: { onCancel: () => void; onSa
   );
 }
 
-function ProductDetail({ onClose, onEdit, product, rate }: { onClose: () => void; onEdit: () => void; product: Product; rate: GoldRate }) {
+function ProductDetail({ isAdmin, onClose, onEdit, product, rate }: { isAdmin: boolean; onClose: () => void; onEdit: () => void; product: Product; rate: GoldRate }) {
+  const photos = product.images.filter(isRealPhoto);
+  const [selected, setSelected] = useState(0);
   const price = calculateProductPrice(product, rate);
   const reviews = [
     { name: "Neha", text: "Finish is premium and the HUID details gave confidence.", rating: 5 },
@@ -979,12 +1004,21 @@ function ProductDetail({ onClose, onEdit, product, rate }: { onClose: () => void
             <h2>{product.name}</h2>
           </div>
           <div className="toolbar">
-            <button className="button ghost" onClick={onEdit} type="button">Edit</button>
+            {isAdmin ? <button className="button ghost" onClick={onEdit} type="button">Edit</button> : null}
             <button className="button ghost" onClick={onClose} type="button">Close</button>
           </div>
         </div>
         <div className="detail-body">
-          <img className="detail-image" src={getProductImage(product)} alt={product.name} />
+          <img className="detail-image" src={photos[selected] ? photoUrl(photos[selected], "full") : getProductImage(product)} alt={product.name} />
+          {photos.length > 1 ? (
+            <div className="photo-strip">
+              {photos.map((photo, index) => (
+                <button aria-label={`Show photo ${index + 1}`} aria-pressed={index === selected} key={photo} onClick={() => setSelected(index)} type="button">
+                  <img src={photoUrl(photo, "thumb")} alt="" />
+                </button>
+              ))}
+            </div>
+          ) : null}
           <div className="detail-grid">
             <Metric label="Live price" value={formatINR(price.total)} />
             <Metric label="Metal value" value={formatINR(price.metalValue)} />
@@ -1019,31 +1053,25 @@ function Orders({
   products,
   rate,
   isAdmin,
-  setNotice,
-  setOrders,
+  deleteOrder,
   setPlacingOrder
 }: {
-  onSaveOrder: (order: Order) => void;
+  onSaveOrder: (order: Order) => Promise<void>;
   orders: Order[];
   placingOrder: Order | null;
   products: Product[];
   rate: GoldRate;
   isAdmin: boolean;
-  setNotice: (notice: string) => void;
-  setOrders: (orders: Order[]) => void;
+  deleteOrder: (orderId: string) => void;
   setPlacingOrder: (order: Order | null) => void;
 }) {
-  function saveOrder(order: Order) {
-    onSaveOrder(order);
-  }
-
   return (
     <>
-      {placingOrder ? <OrderForm isAdmin={isAdmin} order={placingOrder} products={products} rate={rate} onCancel={() => setPlacingOrder(null)} onSave={saveOrder} /> : null}
+      {placingOrder ? <OrderForm key={placingOrder.id} isAdmin={isAdmin} order={placingOrder} products={products} rate={rate} onCancel={() => setPlacingOrder(null)} onSave={onSaveOrder} /> : null}
       <section className="panel">
         <div className="panel-header">
           <h2>Order management</h2>
-          <p className="subtext">{isAdmin ? "Place, edit and update all store orders." : "Place orders and view your local order history."}</p>
+          <p className="subtext">{isAdmin ? "Place, edit and update all store orders." : "Place orders and see the ones you have made."}</p>
         </div>
         <SimpleTable
           columns={["Order", "Customer", "Product", "Qty", "Payment", "Status", "Total", "Actions"]}
@@ -1058,10 +1086,12 @@ function Orders({
               order.status,
               formatINR(order.total),
               <div className="row-actions" key={order.id}>
-                <button className="small-button" onClick={() => setPlacingOrder(order)} type="button">Edit</button>
                 {isAdmin ? (
-                  <button className="small-button danger" onClick={() => setOrders(orders.filter((item) => item.id !== order.id))} type="button">Delete</button>
-                ) : null}
+                  <>
+                    <button className="small-button" onClick={() => setPlacingOrder(order)} type="button">Edit</button>
+                    <button className="small-button danger" onClick={() => deleteOrder(order.id)} type="button">Delete</button>
+                  </>
+                ) : "Contact the shop to change"}
               </div>
             ];
           })}
@@ -1071,8 +1101,10 @@ function Orders({
   );
 }
 
-function OrderForm({ isAdmin, onCancel, onSave, order, products, rate }: { isAdmin: boolean; onCancel: () => void; onSave: (order: Order) => void; order: Order; products: Product[]; rate: GoldRate }) {
+function OrderForm({ isAdmin, onCancel, onSave, order, products, rate }: { isAdmin: boolean; onCancel: () => void; onSave: (order: Order) => Promise<void>; order: Order; products: Product[]; rate: GoldRate }) {
   const [draft, setDraft] = useState(order);
+  const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
 
   function updateProduct(productId: string) {
     const product = products.find((item) => item.id === productId);
@@ -1085,16 +1117,21 @@ function OrderForm({ isAdmin, onCancel, onSave, order, products, rate }: { isAdm
   }
 
   return (
-    <form className="panel" onSubmit={(event) => {
+    <form className="panel" onSubmit={async (event) => {
       event.preventDefault();
-      if (!isAdmin && !draft.paymentRef?.trim()) return;
-      onSave(isAdmin ? draft : { ...draft, status: "Confirmed", date: new Date().toISOString().slice(0, 10), payment: "PhonePe / UPI" });
+      // A double click must not place the order twice. The ref blocks it before the button redraws.
+      if (submitting.current || (!isAdmin && !draft.paymentRef?.trim())) return;
+      submitting.current = true;
+      setSaving(true);
+      await onSave(draft);
+      submitting.current = false;
+      setSaving(false);
     }}>
       <div className="panel-header">
         <h2>Place order</h2>
         <div className="toolbar">
           <button className="button ghost" onClick={onCancel} type="button">Cancel</button>
-          <button className="button" type="submit">Place order</button>
+          <button className="button" disabled={saving} type="submit">{saving ? "Saving..." : "Place order"}</button>
         </div>
       </div>
       <div className="form-grid">
@@ -1136,7 +1173,7 @@ function OrderForm({ isAdmin, onCancel, onSave, order, products, rate }: { isAdm
           <div className="payment-box">
             <div>
               <h3>Complete Payment</h3>
-              <p className="subtext">Scan the PhonePe QR and enter your UPI transaction/reference ID. Your order is confirmed only after payment details are submitted.</p>
+              <p className="subtext">Scan the PhonePe QR and enter your UPI transaction/reference ID. We confirm your order after checking the payment.</p>
               <label>UPI transaction ID
                 <input onChange={(event) => setDraft({ ...draft, paymentRef: event.target.value })} placeholder="Enter UPI reference number" required value={draft.paymentRef || ""} />
               </label>
@@ -1186,7 +1223,7 @@ function Rates({
           <h2>Gold and silver rate management</h2>
           <p className="subtext">Silver products use the silver rate per gram instantly, just like gold products use 18K, 22K or 24K rates.</p>
         </div>
-        <button className="button ghost" onClick={() => setNotice("API sync placeholder: connect GoldAPI or MCX feed key in services/api/.env.")} type="button">Sync bullion API</button>
+        <button className="button ghost" onClick={() => setNotice("Automatic rates are not connected yet. Please enter today's rates by hand.")} type="button">Sync bullion API</button>
       </div>
       <form className="form-grid" onSubmit={submit}>
         <label>City
@@ -1402,7 +1439,7 @@ function Metric({ label, value }: { label: string; value: string }) {
 
 function createOrderDraft(product: Product | undefined, rate: GoldRate, isAdmin: boolean, sessionUser: SessionUser | null): Order {
   return {
-    id: `ORD-${Date.now().toString().slice(-6)}`,
+    id: newId("ORD"),
     customer: isAdmin ? "Walk-in Customer" : sessionUser?.name || "My order",
     phone: isAdmin ? "9999999999" : sessionUser?.phone || "Local customer",
     productId: product?.id || "",
@@ -1416,8 +1453,8 @@ function createOrderDraft(product: Product | undefined, rate: GoldRate, isAdmin:
   };
 }
 
-function createProductId(products: Product[]) {
-  return `JJ-NEW-${String(products.length + 1).padStart(3, "0")}`;
+function newId(prefix: string) {
+  return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
 }
 
 function isGenericModule(module: ModuleId): module is GenericModule {
@@ -1484,141 +1521,31 @@ function genericTitle(module: GenericModule) {
   return modules.find((item) => item.id === module)?.label || module;
 }
 
-async function fetchAdminData(module: GenericModule | "orders") {
-  const response = await fetch(`${API_BASE_URL}/admin-data/${module}`);
-  if (!response.ok) throw new Error(`${module} API returned ${response.status}`);
-  const data = await response.json() as { items: unknown[] | null };
-  return data.items;
+async function fetchAdminData<T>(module: GenericModule) {
+  return (await api<{ items: T[] | null }>(`/admin-data/${module}`)).items ?? [];
 }
 
-function applySharedItems<T>(storageKey: string, items: unknown[] | null, setItems: (items: T[]) => void) {
-  if (!Array.isArray(items)) return;
-  const typedItems = items as T[];
-  setItems(typedItems);
-  localStorage.setItem(storageKey, JSON.stringify(typedItems));
+/** Earlier versions saved every customer's orders and records in each visitor's browser. */
+function removeOldSharedRecords() {
+  ["jj-admin-role", "jj-session-user", "jj-orders", "jj-users", "jj-schemes", "jj-notifications", "jj-analytics"]
+    .forEach((key) => localStorage.removeItem(key));
 }
 
-function getUserOrdersKey(user: SessionUser | null) {
-  return user?.id ? `jj-orders-${user.id}` : "jj-orders-guest";
+async function syncProductsToApi(previous: Product[], next: Product[]) {
+  const nextIds = new Set(next.map((product) => product.id));
+  const previousById = new Map(previous.map((product) => [product.id, JSON.stringify(product)]));
+  const changed = next.filter((product) => previousById.get(product.id) !== JSON.stringify(product));
+  const removed = previous.filter((product) => !nextIds.has(product.id));
+
+  await Promise.all([
+    ...changed.map((product) => api(`/products/${encodeURIComponent(product.id)}`, { method: "PUT", body: product })),
+    ...removed.map((product) => api(`/products/${encodeURIComponent(product.id)}`, { method: "DELETE" }))
+  ]);
 }
 
-function isOrderForUser(order: Order, user: SessionUser | null) {
-  if (!user) return false;
-  return order.userId === user.id || (!!order.userEmail && order.userEmail === user.email);
-}
-
-function applyUserOrders(cloudItems: unknown[] | null, user: SessionUser | null, setItems: (items: Order[]) => void) {
-  const storageKey = getUserOrdersKey(user);
-  if (Array.isArray(cloudItems)) {
-    const userOrders = (cloudItems as Order[]).filter((order) => isOrderForUser(order, user));
-    setItems(userOrders);
-    localStorage.setItem(storageKey, JSON.stringify(userOrders));
-    return;
-  }
-
-  setItems(readJson(storageKey, []));
-}
-
-function applyOrPublishSharedItems<T extends GenericItem | Order>(
-  module: GenericModule | "orders",
-  storageKey: string,
-  fallback: T[],
-  cloudItems: unknown[] | null,
-  setItems: (items: T[]) => void,
-  setNotice: (notice: string) => void,
-  shouldPublish: boolean
-) {
-  if (Array.isArray(cloudItems) && cloudItems.length > 0) {
-    applySharedItems(storageKey, cloudItems, setItems);
-    return;
-  }
-
-  const localItems = readJson<T[]>(storageKey, fallback);
-  setItems(localItems);
-  localStorage.setItem(storageKey, JSON.stringify(localItems));
-
-  if (shouldPublish && localItems.length) {
-    void syncAdminData(module, localItems as GenericItem[] | Order[], setNotice);
-  }
-}
-
-async function syncProductsToApi(previous: Product[], next: Product[], setNotice: (notice: string) => void) {
-  try {
-    const nextIds = new Set(next.map((product) => product.id));
-    const previousById = new Map(previous.map((product) => [product.id, JSON.stringify(product)]));
-    const changedProducts = next.filter((product) => previousById.get(product.id) !== JSON.stringify(product));
-    const removedProducts = previous.filter((product) => !nextIds.has(product.id));
-
-    await Promise.all([
-      ...changedProducts.map((product) => fetch(`${API_BASE_URL}/products/${encodeURIComponent(product.id)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(product)
-      }).then((response) => {
-        if (!response.ok) throw new Error(`Save failed for ${product.id}`);
-      })),
-      ...removedProducts.map((product) => fetch(`${API_BASE_URL}/products/${encodeURIComponent(product.id)}`, {
-        method: "DELETE"
-      }).then((response) => {
-        if (!response.ok && response.status !== 404) throw new Error(`Delete failed for ${product.id}`);
-      }))
-    ]);
-
-    setNotice("Products saved to shared database.");
-  } catch {
-    setNotice("Product changed locally, but database sync failed. Check Render API and redeploy if needed.");
-  }
-}
-
-async function syncRateToApi(rate: GoldRate, setNotice: (notice: string) => void) {
-  try {
-    const response = await fetch(`${API_BASE_URL}/gold-rates/override`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(rate)
-    });
-    if (!response.ok) throw new Error(`Rates API returned ${response.status}`);
-    setNotice("Daily gold and silver rates saved to shared database.");
-  } catch {
-    setNotice("Rates changed locally, but database sync failed. Check Vercel API URL and Render.");
-  }
-}
-
-async function syncAdminData(module: GenericModule | "orders", items: GenericItem[] | Order[], setNotice: (notice: string) => void) {
-  try {
-    const response = await fetch(`${API_BASE_URL}/admin-data/${module}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items })
-    });
-    if (!response.ok) throw new Error(`${module} API returned ${response.status}`);
-    setNotice(`${module === "orders" ? "Orders" : genericTitle(module)} data saved to shared database.`);
-  } catch {
-    setNotice("Record changed locally, but database sync failed. Check Vercel API URL and Render.");
-  }
-}
-
-async function syncCustomerOrdersToApi(userOrders: Order[], user: SessionUser | null, setNotice: (notice: string) => void) {
-  if (!user) {
-    setNotice("Order saved locally. Sign in again to sync it to your account.");
-    return;
-  }
-
-  try {
-    const cloudOrders = await fetchAdminData("orders");
-    const allOrders = Array.isArray(cloudOrders) ? cloudOrders as Order[] : [];
-    const otherOrders = allOrders.filter((order) => !isOrderForUser(order, user));
-    const taggedOrders = userOrders.map((order) => ({ ...order, userId: user.id, userEmail: user.email }));
-    await syncAdminData("orders", [...taggedOrders, ...otherOrders], setNotice);
-    setNotice("Order saved to your account. Admin can see it in all orders.");
-  } catch {
-    setNotice("Order saved locally, but cloud order sync failed. Check Render/Vercel.");
-  }
-}
-
-function getProductImage(product: Product) {
-  const customImage = product.images.find((image) => image.startsWith("data:image"));
-  return customImage || productImage(product);
+function getProductImage(product: Product, size: "thumb" | "full" = "full") {
+  const photo = product.images.find(isRealPhoto);
+  return photo ? photoUrl(photo, size) : productImage(product);
 }
 
 function productImage(product: Product) {
@@ -1757,5 +1684,14 @@ function readJson<T>(key: string, fallback: T): T {
     return saved ? JSON.parse(saved) as T : fallback;
   } catch {
     return fallback;
+  }
+}
+
+/** The browser only keeps these copies for speed, so a full or blocked store must not stop the page. */
+function saveJson(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    localStorage.removeItem(key);
   }
 }

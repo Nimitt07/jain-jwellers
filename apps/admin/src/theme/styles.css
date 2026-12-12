@@ -428,6 +428,62 @@ select {
   box-shadow: var(--shadow);
 }
 
+.photo-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.photo-list li {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.photo-list img {
+  width: 100%;
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--ivory);
+}
+
+.photo-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.photo-strip button {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--ivory);
+  cursor: pointer;
+}
+
+.photo-strip button[aria-pressed="true"] {
+  border-color: var(--gold);
+}
+
+.photo-strip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.form-error {
+  margin: 18px 18px 0;
+}
+
 .wide {
   grid-column: span 2;
 }
