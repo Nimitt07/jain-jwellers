@@ -21,6 +21,7 @@ export async function migrate() {
     await moveEmbeddedPhotos(client);
     await ensureAdmin(client);
     await client.query("DELETE FROM app_sessions WHERE expires_at < now()");
+    await client.query("DELETE FROM app_password_links WHERE expires_at < now()");
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");

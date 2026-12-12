@@ -22,3 +22,6 @@ Thumbs.db
 
 # Expo
 .expo/
+
+# Original product photos stay on this PC. The repository is public.
+product-photos/

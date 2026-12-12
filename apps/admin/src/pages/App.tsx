@@ -4,6 +4,7 @@ import {
   ChartNoAxesCombined,
   Download,
   Gem,
+  LogIn,
   LogOut,
   MapPin,
   PackageCheck,
@@ -22,11 +23,13 @@ import {
   type GoldRate,
   type Product
 } from "@jain-jewellers/shared";
-import { api, ApiError, errorMessage, loadSession, saveSession, type Session, type SessionUser } from "../lib/api";
+import { api, API_BASE_URL, ApiError, errorMessage, loadSession, saveSession, type Session, type SessionUser } from "../lib/api";
 import { flyToCart, usePanel, usePointerEffects } from "../lib/motion";
 import { getProductImage, productDrawing, purityLabel } from "../lib/productArt";
 import { ArmourRing } from "../components/ArmourRing";
+import { GoogleButton } from "../components/GoogleButton";
 import { Amount, Count, OrderTracker, RateBoard, Shop, ShowroomCards } from "../components/Storefront";
+import { applyHead, builtShopData, pageHead, pagePath, productHead, productPath, readPath, type Page } from "../lib/seo";
 import { isRealPhoto, photoUrl, preparePhoto, uploadPhoto, type PreparedPhoto } from "../lib/photos";
 
 const modules = [
@@ -101,22 +104,32 @@ const defaultAnalytics: AnalyticsNote[] = [
   { id: "ANL-002", title: "Fast moving products", metric: "Top collection", value: "Rajwada Bridal", owner: "Merchandising" }
 ];
 
+const SITE_URL = import.meta.env.VITE_SITE_URL as string;
+const builtShop = builtShopData();
+const firstView = readPath(location.pathname);
+
+/** The secret part of a password link, removed from the address bar so it is not left in the browser history. */
+const firstLinkToken = location.pathname === "/set-password" ? location.hash.slice(1) : "";
+if (firstLinkToken) history.replaceState(null, "", "/set-password");
+
 export function App() {
   const [session, setSession] = useState<Session | null>(loadSession);
   const sessionUser = session?.user ?? null;
   const isAdmin = sessionUser?.role === "admin";
-  const [active, setActive] = useState<ModuleId>(isAdmin ? "dashboard" : "products");
-  const [products, setProducts] = useState<Product[]>(() => readJson("jj-products", []));
-  const [rate, setRate] = useState<GoldRate>(() => ({ ...currentDemoRate, ...readJson("jj-rate", currentDemoRate) }));
+  const [active, setActive] = useState<ModuleId>(isAdmin ? "dashboard" : firstView.page);
+  const [products, setProducts] = useState<Product[]>(() => readJson("jj-products", builtShop?.products ?? []));
+  const [rate, setRate] = useState<GoldRate>(() => ({ ...currentDemoRate, ...readJson("jj-rate", builtShop?.rate ?? currentDemoRate) }));
   const [cart, setCart] = useState<CartLine[]>(() => readJson("jj-cart", []));
   const [orders, setOrders] = useState<Order[]>([]);
   const [schemes, setSchemes] = useState<Scheme[]>([]);
-  const [showrooms, setShowrooms] = useState<Showroom[]>([]);
+  const [showrooms, setShowrooms] = useState<Showroom[]>(builtShop?.showrooms ?? []);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsNote[]>([]);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
-  const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [detailId, setDetailId] = useState(firstView.productId);
+  const detailProduct = detailId ? products.find((product) => product.id === detailId) ?? null : null;
+  const setDetailProduct = (product: Product | null) => setDetailId(product?.id ?? null);
   const [editingGeneric, setEditingGeneric] = useState<{ module: GenericModule; item: GenericItem } | null>(null);
   const [placingOrder, setPlacingOrder] = useState<Order | null>(null);
   const [notice, showNotice] = useState<Notice>({ id: 0, text: "", problem: false });
@@ -124,6 +137,9 @@ export function App() {
   const [reloads, setReloads] = useState(0);
   const [cartOpen, setCartOpen] = useState(false);
   const [loginMessage, setLoginMessage] = useState("");
+  const [signingIn, setSigningIn] = useState(!session && (firstView.signIn || firstView.page === "orders"));
+  const [linkToken, setLinkToken] = useState(firstLinkToken);
+  const [wantedOrder, setWantedOrder] = useState<{ productId: string; qty: number } | null>(null);
 
   usePointerEffects();
 
@@ -133,10 +149,41 @@ export function App() {
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
-  }, [active, session]);
+  }, [active, session, signingIn]);
+
+  // The address always matches what is on screen, so pages can be shared, bookmarked and found on Google.
+  useEffect(() => {
+    if (detailId && !detailProduct) {
+      if (loading) return;
+      setDetailId(null);
+      if (products.length) setNotice("That piece is no longer in the shop.");
+      return;
+    }
+    const page = customerModules.includes(active) ? active as Page : "products";
+    let path = pagePath(page);
+    if (linkToken) path = "/set-password";
+    else if (isAdmin) path = "/";
+    else if (signingIn) path = page === "orders" ? "/orders" : "/signin";
+    else if (detailProduct) path = productPath(detailProduct);
+    if ((location.pathname.replace(/\/+$/, "") || "/") !== path) history.pushState(null, "", path);
+    applyHead(detailProduct && !isAdmin ? productHead(detailProduct, rate, SITE_URL, API_BASE_URL) : pageHead(page, showrooms, SITE_URL), SITE_URL);
+  }, [active, detailId, detailProduct, isAdmin, linkToken, loading, products.length, rate, showrooms, signingIn]);
 
   useEffect(() => {
-    if (!session) return;
+    function goBack() {
+      if (isAdmin) return;
+      const view = readPath(location.pathname);
+      setDetailId(view.productId);
+      setActive(view.page);
+      setPlacingOrder(null);
+      setCartOpen(false);
+      setSigningIn(!session && (view.signIn || view.page === "orders"));
+    }
+    window.addEventListener("popstate", goBack);
+    return () => window.removeEventListener("popstate", goBack);
+  }, [isAdmin, session]);
+
+  useEffect(() => {
     let cancelled = false;
     setLoading(true);
 
@@ -146,7 +193,7 @@ export function App() {
           api<{ products: Product[] }>("/products"),
           api<{ rate: GoldRate }>(`/gold-rates/current?city=${encodeURIComponent(rate.city)}`),
           fetchAdminData<Showroom>("showrooms"),
-          api<{ orders: Order[] }>("/orders")
+          session ? api<{ orders: Order[] }>("/orders") : { orders: [] }
         ]);
         if (cancelled) return;
         setProducts(productsData.products);
@@ -171,9 +218,16 @@ export function App() {
         } else {
           removeOldSharedRecords();
         }
-        setNotice(isAdmin ? "Shop data loaded." : `Welcome, ${session?.user.name}.`);
+        if (session) setNotice(isAdmin ? "Shop data loaded." : `Welcome, ${session.user.name}.`);
       } catch (error) {
-        if (!cancelled) reportError(error);
+        if (cancelled) return;
+        if (error instanceof ApiError && error.status === 401 && !isAdmin && active !== "orders") {
+          // An old sign-in ran out. The shop is open to everyone, so stay on this page and load it as a visitor.
+          saveSession(null);
+          setSession(null);
+          return;
+        }
+        reportError(error);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -198,7 +252,23 @@ export function App() {
     setDetailProduct(null);
     setEditingGeneric(null);
     setPlacingOrder(null);
-    setLoginMessage(message || "");
+    setWantedOrder(null);
+    setActive("products");
+    if (message) askToSignIn(message);
+  }
+
+  function askToSignIn(message = "") {
+    setLoginMessage(message);
+    setSigningIn(true);
+    setCartOpen(false);
+    setDetailProduct(null);
+  }
+
+  function leaveSignIn() {
+    setSigningIn(false);
+    setLinkToken("");
+    setWantedOrder(null);
+    if (!session) setActive("products");
   }
 
   function reportError(error: unknown, prefix = "") {
@@ -309,14 +379,20 @@ export function App() {
     persistCart(cart.map((line) => line.productId === productId ? { ...line, qty: Math.min(qty, stock) } : line).filter((line) => line.qty > 0));
   }
 
-  function startOrder(product: Product, qty = 1) {
-    setPlacingOrder({ ...createOrderDraft(product, rate, isAdmin, sessionUser), qty, total: calculateProductPrice(product, rate).total * qty });
+  function startOrder(product: Product, qty = 1, user = sessionUser) {
+    if (!user) {
+      setWantedOrder({ productId: product.id, qty });
+      askToSignIn(`Sign in or create an account to order ${product.name}.`);
+      return;
+    }
+    setPlacingOrder({ ...createOrderDraft(product, rate, user.role === "admin", user), qty, total: calculateProductPrice(product, rate).total * qty });
     setDetailProduct(null);
     setCartOpen(false);
     setActive("orders");
   }
 
   function openModule(id: ModuleId) {
+    if (id === "orders" && !session) askToSignIn();
     setActive(id);
     setEditingGeneric(null);
     setEditingProduct(null);
@@ -492,11 +568,16 @@ export function App() {
     saveSession(next);
     setSession(next);
     setLoginMessage("");
-    setActive(next.user.role === "admin" ? "dashboard" : "products");
+    setSigningIn(false);
+    setLinkToken("");
+    setWantedOrder(null);
+    const wanted = products.find((product) => product.id === wantedOrder?.productId);
+    if (next.user.role === "admin") setActive("dashboard");
+    else if (wanted) startOrder(wanted, wantedOrder?.qty, next.user);
   }
 
-  if (!session) {
-    return <LoginScreen message={loginMessage} onLogin={handleLogin} />;
+  if (linkToken || (signingIn && !session)) {
+    return <LoginScreen linkToken={linkToken} message={loginMessage} onBack={leaveSignIn} onLogin={handleLogin} />;
   }
 
   const showShop = active === "products" && !isAdmin;
@@ -526,7 +607,9 @@ export function App() {
           <button aria-label={`Open cart, ${totals.cartCount} items`} className="button" id="cart-button" onClick={() => setCartOpen(true)} type="button">
             <ShoppingBag size={18} /> <span className="wide-only">Cart</span> <b key={totals.cartCount}>{totals.cartCount}</b>
           </button>
-          <button aria-label="Log out" className="button ghost" onClick={() => signOut()} title="Log out" type="button"><LogOut size={18} /></button>
+          {session
+            ? <button aria-label="Log out" className="button ghost" onClick={() => signOut()} title="Log out" type="button"><LogOut size={18} /></button>
+            : <button aria-label="Sign in" className="button ghost" onClick={() => askToSignIn()} title="Sign in" type="button"><LogIn size={18} /> <span className="wide-only">Sign in</span></button>}
         </div>
       </header>
 
@@ -550,7 +633,7 @@ export function App() {
           <Dashboard analytics={analytics} deleteGeneric={deleteGeneric} editGeneric={(item) => setEditingGeneric({ module: "dashboard", item })} isAdmin={isAdmin} rate={rate} totals={totals} />
         ) : null}
         {showShop ? (
-          <Shop addToCart={addToCart} loading={loading} onOpen={setDetailProduct} onOrder={startOrder} onRetry={() => setReloads((count) => count + 1)} products={products} rate={rate} />
+          <Shop addToCart={addToCart} loading={loading} onOpen={setDetailProduct} onOrder={(product) => startOrder(product)} onRetry={() => setReloads((count) => count + 1)} products={products} rate={rate} />
         ) : null}
         {active === "products" && isAdmin ? (
           <Products
@@ -587,6 +670,7 @@ export function App() {
         {active === "showrooms" && !isAdmin ? <ShowroomCards loading={loading} showrooms={showrooms} /> : null}
         {active === "showrooms" && isAdmin ? <GenericManager isAdmin={isAdmin} module="showrooms" items={showrooms} editItem={(item) => setEditingGeneric({ module: "showrooms", item })} deleteItem={deleteGeneric} /> : null}
         {active === "notifications" ? <GenericManager isAdmin={isAdmin} module="notifications" items={notifications} editItem={(item) => setEditingGeneric({ module: "notifications", item })} deleteItem={deleteGeneric} /> : null}
+        {active === "users" && isAdmin ? <PasswordLink /> : null}
         {active === "users" ? <GenericManager isAdmin={isAdmin} module="users" items={users} editItem={(item) => setEditingGeneric({ module: "users", item })} deleteItem={deleteGeneric} /> : null}
 
         {editingGeneric ? (
@@ -615,7 +699,7 @@ export function App() {
       />
 
       {detailProduct ? (
-        <ProductDetail key={detailProduct.id} addToCart={addToCart} isAdmin={isAdmin} product={detailProduct} rate={rate} onOrder={startOrder} onClose={() => setDetailProduct(null)} onEdit={() => {
+        <ProductDetail key={detailProduct.id} addToCart={addToCart} isAdmin={isAdmin} product={detailProduct} rate={rate} onOrder={(product) => startOrder(product)} onClose={() => setDetailProduct(null)} onEdit={() => {
           setEditingProduct(detailProduct);
           setDetailProduct(null);
         }} />
@@ -624,21 +708,71 @@ export function App() {
   );
 }
 
-function LoginScreen({ message, onLogin }: { message: string; onLogin: (session: Session) => void }) {
+/** For customers who forgot their password, or who joined with the old Google button and never had one. */
+function PasswordLink() {
+  const [email, setEmail] = useState("");
+  const [result, setResult] = useState<{ link: string; name: string; phone: string } | null>(null);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  async function makeLink(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    setResult(null);
+    setCopied(false);
+    try {
+      const { token, name, phone } = await api<{ token: string; name: string; phone: string }>("/auth/password-link", { method: "POST", body: { email } });
+      setResult({ link: `${location.origin}/set-password#${token}`, name, phone });
+    } catch (linkError) {
+      setError(errorMessage(linkError));
+    }
+  }
+
+  return (
+    <form className="panel" onSubmit={makeLink}>
+      <div className="panel-header">
+        <h2>Help a customer sign in</h2>
+        <button className="button" type="submit">Make a password link</button>
+      </div>
+      <p className="subtext">Makes a private link to set a new password. It works once, for 24 hours. Check that you are really talking to this customer before you send it.</p>
+      <div className="form-grid">
+        <label>Customer's email
+          <input onChange={(event) => setEmail(event.target.value)} required type="email" value={email} />
+        </label>
+        {result ? (
+          <label>Link for {result.name}{result.phone ? ` (${result.phone})` : ""}
+            <input onFocus={(event) => event.target.select()} readOnly value={result.link} />
+          </label>
+        ) : null}
+        {result ? (
+          <button className="button ghost" onClick={() => void navigator.clipboard.writeText(result.link).then(() => setCopied(true))} type="button">{copied ? "Copied" : "Copy link"}</button>
+        ) : null}
+      </div>
+      {error ? <div className="error" role="alert">{error}</div> : null}
+    </form>
+  );
+}
+
+function LoginScreen({ linkToken, message, onBack, onLogin }: { linkToken: string; message: string; onBack: () => void; onLogin: (session: Session) => void }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [city, setCity] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState(message);
+  const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const choosing = Boolean(linkToken) || mode === "signup";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
     setBusy(true);
     try {
+      if (linkToken) {
+        onLogin(await api<Session>("/auth/set-password", { method: "POST", body: { token: linkToken, password } }));
+        return;
+      }
       const session = await api<Session>(mode === "signup" ? "/auth/register" : "/auth/login", {
         method: "POST",
         body: mode === "signup"
@@ -667,11 +801,12 @@ function LoginScreen({ message, onLogin }: { message: string; onLogin: (session:
             <small>Pure. Trusted. Timeless.</small>
           </span>
         </div>
-        <p className="login-copy">Sign in to see the collection, place orders and follow them.</p>
-        <div className={`segmented ${mode}`}>
+        <p className="login-copy">{linkToken ? "Choose a new password for your account." : message || "Sign in to place orders and follow them."}</p>
+        {linkToken ? null : <GoogleButton onError={setError} onLogin={onLogin} />}
+        {linkToken ? null : <div className={`segmented ${mode}`}>
           <button aria-pressed={mode === "signin"} onClick={() => setMode("signin")} type="button">Sign in</button>
           <button aria-pressed={mode === "signup"} onClick={() => setMode("signup")} type="button">Create account</button>
-        </div>
+        </div>}
         {mode === "signup" ? (
           <>
             <label>Name
@@ -685,14 +820,16 @@ function LoginScreen({ message, onLogin }: { message: string; onLogin: (session:
             </label>
           </>
         ) : null}
-        <label>Email
+        {linkToken ? null : <label>Email
           <input autoComplete="email" inputMode="email" onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required type="email" value={email} />
-        </label>
+        </label>}
         <label>Password
-          <input onChange={(event) => setPassword(event.target.value)} autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={mode === "signup" ? 8 : undefined} placeholder={mode === "signup" ? "At least 8 characters" : "Enter password"} required type="password" value={password} />
+          <input onChange={(event) => setPassword(event.target.value)} autoComplete={choosing ? "new-password" : "current-password"} minLength={choosing ? 8 : undefined} placeholder={choosing ? "At least 8 characters" : "Enter password"} required type="password" value={password} />
         </label>
         {error ? <div className="error" role="alert">{error}</div> : null}
-        <button className="button" disabled={busy} type="submit">{busy ? "Please wait..." : mode === "signup" ? "Create account" : "Sign in"}</button>
+        <button className="button" disabled={busy} type="submit">{busy ? "Please wait..." : linkToken ? "Save password and sign in" : mode === "signup" ? "Create account" : "Sign in"}</button>
+        <button className="button ghost" onClick={onBack} type="button">Back to the shop</button>
+        {choosing ? null : <p className="login-help">Forgot your password? Ask the shop for a link to set a new one.</p>}
       </form>
     </main>
   );
@@ -1027,11 +1164,6 @@ function ProductDetail({ addToCart, isAdmin, onClose, onEdit, onOrder, product, 
   ];
   const other = price.total - listed.reduce((sum, part) => sum + part.value, 0);
   const parts = other >= 1 ? [...listed, { label: "Labour", value: other }] : listed;
-  const reviews = [
-    { name: "Neha", text: "Finish is premium and the HUID details gave confidence.", rating: 5 },
-    { name: "Rohan", text: "Good weight and transparent price breakup.", rating: 4 },
-    { name: "Kavita", text: "Perfect for gifting, packaging felt elegant.", rating: 5 }
-  ];
 
   return (
     <>
@@ -1091,15 +1223,6 @@ function ProductDetail({ addToCart, isAdmin, onClose, onEdit, onOrder, product, 
               <div><dt>Stones</dt><dd>{product.stoneDetails || "None"}</dd></div>
               <div><dt>Occasion</dt><dd>{product.occasion}</dd></div>
             </dl>
-          </div>
-          <div className="detail-section">
-            <h3>Reviews</h3>
-            {reviews.map((review) => (
-              <div className="review" key={review.name}>
-                <strong>{review.name} - {"★".repeat(review.rating)}</strong>
-                <p>{review.text}</p>
-              </div>
-            ))}
           </div>
         </div>
       </aside>
@@ -1527,7 +1650,7 @@ function createOrderDraft(product: Product | undefined, rate: GoldRate, isAdmin:
   return {
     id: newId("ORD"),
     customer: isAdmin ? "Walk-in Customer" : sessionUser?.name || "My order",
-    phone: isAdmin ? "9999999999" : sessionUser?.phone || "Local customer",
+    phone: isAdmin ? "9999999999" : sessionUser?.phone || "",
     productId: product?.id || "",
     qty: 1,
     payment: isAdmin ? "UPI" : "PhonePe / UPI",

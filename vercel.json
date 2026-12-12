@@ -2,5 +2,9 @@
   "framework": "vite",
   "installCommand": "npm install",
   "buildCommand": "npm --workspace apps/admin run build",
-  "outputDirectory": "apps/admin/dist"
+  "outputDirectory": "apps/admin/dist",
+  "rewrites": [
+    { "source": "/product/:path*", "destination": "/index.html" },
+    { "source": "/(orders|signin|set-password)", "destination": "/index.html" }
+  ]
 }

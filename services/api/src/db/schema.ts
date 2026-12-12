@@ -53,6 +53,14 @@ export const tables = `
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
 
+  ALTER TABLE app_users ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE;
+
+  CREATE TABLE IF NOT EXISTS app_password_links (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL UNIQUE REFERENCES app_users(id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS app_sessions (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,

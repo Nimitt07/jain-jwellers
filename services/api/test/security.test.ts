@@ -17,6 +17,7 @@ const { pool } = await import("../src/db/pool");
 const { tables } = await import("../src/db/schema");
 const { migrate } = await import("../src/db/migrate");
 const { app } = await import("../src/app");
+const { google } = await import("../src/modules/google");
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const oldOrder = { id: "ORD-123456", customer: "Old", phone: "1", productId: "JJ-GD-001", qty: 1, payment: "UPI", status: "Placed", total: 10, date: "2026-06-01" };
@@ -92,6 +93,7 @@ test("becoming admin ends sessions that already existed on that email", async ()
 test("private data and changes need the admin", async () => {
   const rate = { city: "Mumbai", date: "2026-01-01", rate22k: 1, rate24k: 1, rate20k: 1, rate18k: 1, silverRate: 1 };
   const requests: Array<[string, string, unknown?]> = [
+    ["POST", "/auth/password-link", { email: "customer@example.test" }],
     ["GET", "/admin-data/users"],
     ["GET", "/admin-data/schemes"],
     ["GET", "/admin-data/dashboard"],
@@ -123,7 +125,8 @@ test("signing up with someone else's email gives no access", async () => {
   }
   assert.equal((await call("POST", "/auth/login", { body: { email: "customer@example.test", password: "attacker-password" } })).status, 401);
   assert.equal((await call("POST", "/auth/login", { body: { email: "customer@example.test", password: "customer-password" } })).status, 200);
-  assert.equal((await call("POST", "/auth/google", { body: { name: "Attacker", email: "owner@example.test" } })).status, 404);
+  assert.equal((await call("POST", "/auth/google", { body: { name: "Attacker", email: "owner@example.test" } })).status, 400);
+  assert.equal((await call("POST", "/auth/google", { body: { credential: "made-up" } })).status, 401);
 });
 
 test("nobody can sign up as admin", async () => {
@@ -168,6 +171,47 @@ test("photos are checked, saved, and removed when no product uses them", async (
   await call("PUT", "/products/JJ-PHOTO", { token: admin, body: { ...product, images: [] } });
   assert.equal((await call("GET", data.path)).status, 404);
   assert.equal((await call("PUT", "/products/JJ-PHOTO", { token: admin, body: { ...product, images: [PNG] } })).status, 400);
+});
+
+test("Google sign-in takes over an unproven account, and never the admin's", async () => {
+  const realVerify = google.verify;
+  google.verify = async (credential) => ({ sub: `sub-${credential}`, email: credential, name: "G" });
+  const signIn = (credential: string) => call("POST", "/auth/google", { body: { credential } });
+  try {
+    const squatter = (await signUp("victim@example.test", "squatter-password")).data;
+    const owner = await signIn("victim@example.test");
+    assert.equal(owner.status, 200);
+    assert.equal(owner.data.user.id, squatter.user.id);
+    assert.equal((await call("GET", "/auth/me", { token: squatter.token })).status, 401);
+    assert.equal((await call("POST", "/auth/login", { body: { email: "victim@example.test", password: "squatter-password" } })).status, 401);
+    assert.equal((await signIn("victim@example.test")).data.user.id, owner.data.user.id);
+    assert.equal((await call("GET", "/auth/me", { token: owner.data.token })).status, 200);
+    assert.equal((await signIn("new@example.test")).data.user.role, "viewer");
+    assert.equal((await signIn("owner@example.test")).status, 403);
+    google.verify = async () => ({ sub: "someone-else", email: "victim@example.test", name: "G" });
+    assert.equal((await signIn("x")).status, 403);
+  } finally {
+    google.verify = realVerify;
+  }
+});
+
+test("a password link works once, replaces the last one, and is refused for the admin", async () => {
+  // What the old pretend Google button left behind: an account with no password.
+  await pool.query("INSERT INTO app_users (id, name, phone, email, provider) VALUES ('USR-OLD-G', 'Old', '9', 'old@example.test', 'google')");
+  const link = (email: string) => call("POST", "/auth/password-link", { token: admin, body: { email } });
+  const use = (token: string, password = "brand-new-password") => call("POST", "/auth/set-password", { body: { token, password } });
+  const first = (await link("old@example.test")).data.token;
+  const second = (await link("OLD@example.test")).data.token;
+  assert.equal((await use(first)).status, 400);
+  assert.equal((await use(second, "short")).status, 400);
+  assert.equal((await use(second)).data.user.id, "USR-OLD-G");
+  assert.equal((await use(second)).status, 400);
+  assert.equal((await call("POST", "/auth/login", { body: { email: "old@example.test", password: "brand-new-password" } })).status, 200);
+  assert.equal((await link("owner@example.test")).status, 404);
+  assert.equal((await link("nobody@example.test")).status, 404);
+  const late = (await link("old@example.test")).data.token;
+  await pool.query("UPDATE app_password_links SET expires_at = now() - interval '1 minute'");
+  assert.equal((await use(late)).status, 400);
 });
 
 test("bad requests get an error and do not stop the API", async () => {

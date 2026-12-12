@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUpRight, Clock, MapPin, Phone, Plus, Search } from "luc
 import { calculateProductPrice, formatINR, type GoldRate, type Product } from "@jain-jewellers/shared";
 import { useCountUp } from "../lib/motion";
 import { getProductImage, purityLabel } from "../lib/productArt";
+import { productPath } from "../lib/seo";
 import type { Order, Showroom } from "../pages/App";
 import { ArmourRing } from "./ArmourRing";
 
@@ -122,14 +123,19 @@ export function Shop({ addToCart, loading, onOpen, onOrder, onRetry, products, r
           {shown.map(({ product, total }, index) => (
             <li key={product.id} style={{ "--i": Math.min(index, 8) } as CSSProperties}>
               <article className={`piece ${product.metal === "silver" || product.metal === "platinum" ? "silver" : "gold"}`} data-piece data-tilt="9">
-                <button className="piece-open" onClick={() => onOpen(product)} type="button">
+                <a className="piece-open" href={productPath(product)} onClick={(event) => {
+                  // Opening in a new tab still works, and Google can follow the link.
+                  if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+                  event.preventDefault();
+                  onOpen(product);
+                }}>
                   <span className="piece-photo">
                     <img alt="" loading="lazy" src={getProductImage(product, "thumb")} />
                     {product.stockQty <= 0 ? <span className="tag">Sold out</span> : product.stockQty <= 3 ? <span className="tag">Only {product.stockQty} left</span> : null}
                   </span>
                   <span className="piece-name">{product.name}</span>
                   <span className="piece-meta">{purityLabel(product)} {product.category.toLowerCase()}, {product.netWeight}{"\u00a0"}g</span>
-                </button>
+                </a>
                 <div className="piece-foot">
                   <strong>{formatINR(total)}</strong>
                   <div>

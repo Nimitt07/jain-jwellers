@@ -75,6 +75,10 @@ Sign in as admin, open **Products**, choose **Edit** or **Create new**, and add 
 
 ## Deploying
 
+Set `GOOGLE_CLIENT_ID` on the API to turn on the Google sign-in button. The client ID must list the website's address as an authorised JavaScript origin.
+
+The website build also writes a ready-made page for every product, `sitemap.xml` and `robots.txt`, using what the API holds at that moment. Redeploy the website after adding products so Google gets their pages. `SITE_URL` sets the public address on hosts other than Vercel.
+
 The website and the API must be updated together. Set `VITE_API_URL` to the API address when building the website. On its first start, this version of the API moves existing orders and photos into new tables, so back up the database first.
 
 ## API Tests

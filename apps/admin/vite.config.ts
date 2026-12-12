@@ -1,11 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { apiUrl, isPreview, siteUrl } from "./build-env";
 
-// Vercel test (Preview) builds always use the test API, whatever VITE_API_URL says, so they can never touch live data.
-// Production builds are not affected.
-if (process.env.VERCEL_ENV === "preview") {
-  process.env.VITE_API_URL = "https://jain-jwellers-test.onrender.com";
-}
+if (isPreview) process.env.VITE_API_URL = apiUrl;
+process.env.VITE_SITE_URL = siteUrl;
 
 export default defineConfig({
   plugins: [react()],
