@@ -25,3 +25,6 @@ Thumbs.db
 
 # Original product photos stay on this PC. The repository is public.
 product-photos/
+
+# Firebase upload cache
+.firebase/
