@@ -27,7 +27,7 @@ import {
 } from "@jain-jewellers/shared";
 import { api, API_BASE_URL, ApiError, errorMessage, loadSession, saveSession, type Session, type SessionUser } from "../lib/api";
 import { flyToCart, usePanel, usePointerEffects } from "../lib/motion";
-import { getProductImage, productDrawing, purityLabel } from "../lib/productArt";
+import { getProductImage, productDrawing, purityLabel, referencePhoto } from "../lib/productArt";
 import { ArmourRing } from "../components/ArmourRing";
 import { GoogleButton } from "../components/GoogleButton";
 import { PricingRules } from "../components/PricingRules";
@@ -1196,6 +1196,7 @@ function ProductDetail({ addToCart, isAdmin, onClose, onEdit, onOrder, product, 
           }}>
             <img className="detail-image" key={selected} src={photos[selected] ? photoUrl(photos[selected], "full") : getProductImage(product)} alt={product.name} />
           </div>
+          {referencePhoto(product) ? <p className="ref-caption">Design for reference. Your piece may differ slightly.</p> : null}
           {photos.length > 1 ? (
             <div className="photo-strip">
               {photos.map((photo, index) => (

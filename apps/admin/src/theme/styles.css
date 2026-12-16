@@ -2138,3 +2138,22 @@ tbody tr:hover td:last-child {
   min-width: 0;
   padding: 8px 10px;
 }
+
+.ref-note {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(10, 12, 15, 0.72);
+  color: #f3e7c6;
+  font-size: 0.7rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.ref-caption {
+  margin: 8px 12px 0;
+  color: #c9ced6;
+  font-size: 0.8rem;
+}

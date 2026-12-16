@@ -2,7 +2,7 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDown, ArrowUpRight, Clock, MapPin, Phone, Plus, Search } from "lucide-react";
 import { calculateProductPrice, formatINR, type GoldRate, type Product } from "@jain-jewellers/shared";
 import { useCountUp } from "../lib/motion";
-import { getProductImage, purityLabel } from "../lib/productArt";
+import { getProductImage, purityLabel, referencePhoto } from "../lib/productArt";
 import { productPath } from "../lib/seo";
 import type { Order, Showroom } from "../pages/App";
 import { ArmourRing } from "./ArmourRing";
@@ -131,6 +131,7 @@ export function Shop({ addToCart, loading, onOpen, onOrder, onRetry, products, r
                 }}>
                   <span className="piece-photo">
                     <img alt="" loading="lazy" src={getProductImage(product, "thumb")} />
+                    {referencePhoto(product) ? <span className="ref-note">Design for reference</span> : null}
                     {product.stockQty <= 0 ? <span className="tag">Sold out</span> : product.stockQty <= 3 ? <span className="tag">Only {product.stockQty} left</span> : null}
                   </span>
                   <span className="piece-name">{product.name}</span>

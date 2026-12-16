@@ -11,7 +11,30 @@ const drawings = new Map<string, string>();
 
 export function getProductImage(product: Product, size: "thumb" | "full" = "full") {
   const photo = product.images.find(isRealPhoto);
-  return photo ? photoUrl(photo, size) : productDrawing(product);
+  return photo ? photoUrl(photo, size) : referencePhoto(product) ?? productDrawing(product);
+}
+
+/**
+ * A free-licence photo of a similar gold design (see public/reference/CREDITS.txt), used until the shop
+ * adds its own photo. It is not the shop's piece, so the site labels it "Design for reference".
+ */
+export function referencePhoto(product: Product): string | null {
+  if (product.metal !== "gold" || product.images.some(isRealPhoto)) return null;
+  const name = product.subCategory.toLowerCase();
+  const file =
+    /guriya|panchali|putli|nose|bendi/.test(name) ? null
+    : /mangal/.test(name) ? "mangalsutra"
+    : /jhum/.test(name) ? "jhumke"
+    : /^tops/.test(name) ? "tops"
+    : /earring/.test(name) ? "earrings"
+    : /ring \(men\)/.test(name) ? "ring-men"
+    : /^rings?\b|ring \(women\)/.test(name) ? "ring-women"
+    : /bangle/.test(name) ? "bangles"
+    : /haaya/.test(name) ? "haaya"
+    : /haar/.test(name) ? "haar"
+    : /^necklace/.test(name) ? "necklace"
+    : null;
+  return file ? `/reference/${file}.jpg` : null;
 }
 
 export function purityLabel(product: Pick<Product, "purityKt">) {
