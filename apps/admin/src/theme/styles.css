@@ -2141,7 +2141,7 @@ tbody tr:hover td:last-child {
 
 .ref-note {
   position: absolute;
-  right: 8px;
+  left: 8px;
   bottom: 8px;
   padding: 3px 7px;
   border-radius: 4px;
