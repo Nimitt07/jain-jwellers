@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
   Bell,
+  Calculator,
   ChartNoAxesCombined,
   Download,
   Gem,
@@ -20,6 +21,7 @@ import {
   currentDemoRate,
   formatINR,
   seedProducts,
+  shopCategories,
   type GoldRate,
   type Product
 } from "@jain-jewellers/shared";
@@ -28,6 +30,7 @@ import { flyToCart, usePanel, usePointerEffects } from "../lib/motion";
 import { getProductImage, productDrawing, purityLabel } from "../lib/productArt";
 import { ArmourRing } from "../components/ArmourRing";
 import { GoogleButton } from "../components/GoogleButton";
+import { PricingRules } from "../components/PricingRules";
 import { Amount, Count, OrderTracker, RateBoard, Shop, ShowroomCards } from "../components/Storefront";
 import { applyHead, builtShopData, pageHead, pagePath, productHead, productPath, readPath, type Page } from "../lib/seo";
 import { isRealPhoto, photoUrl, preparePhoto, uploadPhoto, type PreparedPhoto } from "../lib/photos";
@@ -38,6 +41,7 @@ const modules = [
   { id: "orders", label: "Orders", icon: PackageCheck },
   { id: "schemes", label: "Schemes", icon: WalletCards },
   { id: "rates", label: "Gold Rates", icon: ReceiptText },
+  { id: "pricing", label: "Pricing", icon: Calculator },
   { id: "showrooms", label: "Showrooms", icon: MapPin },
   { id: "notifications", label: "Notifications", icon: Bell },
   { id: "users", label: "Users & Loyalty", icon: Users }
@@ -65,7 +69,7 @@ const productTemplate: Product = {
   id: "",
   name: "",
   category: "Gold",
-  subCategory: "Rings",
+  subCategory: "Ring (women)",
   metal: "gold",
   purityKt: 22,
   grossWeight: 1,
@@ -318,9 +322,10 @@ export function App() {
     void syncProductsToApi(previous, next).catch((error) => reportError(error, "The product change was not saved. "));
   }
 
-  function persistRate(next: GoldRate) {
+  function persistRate(changed: GoldRate) {
     if (!isAdmin) return;
     const previous = rate;
+    const next = { ...changed, rules: changed.rules ?? rate.rules };
     setRate(next);
     api("/gold-rates/override", { method: "POST", body: next })
       .then(() => {
@@ -617,7 +622,7 @@ export function App() {
         {showShop ? null : (
           <div className="topline">
             <h1>{!isAdmin && active === "orders" ? "Your orders" : modules.find((module) => module.id === active)?.label}</h1>
-            {isAdmin ? (
+            {isAdmin && active !== "pricing" ? (
               <div className="toolbar">
                 <button className="button ghost" onClick={resetDemoData} type="button">Reset data</button>
                 <button className="button ghost" onClick={downloadCsv} type="button"><Download size={16} /> Export CSV</button>
@@ -665,6 +670,14 @@ export function App() {
           />
         ) : null}
         {active === "rates" && !isAdmin ? <RateBoard rate={rate} /> : null}
+        {active === "pricing" && isAdmin ? (
+          <PricingRules products={products} rate={rate} onSaved={(rules, message) => {
+            const next = { ...rate, rules };
+            setRate(next);
+            saveJson("jj-rate", next);
+            setNotice(message);
+          }} />
+        ) : null}
         {active === "rates" && isAdmin ? <Rates isAdmin={isAdmin} products={products} rate={rate} setNotice={setNotice} setRate={persistRate} /> : null}
         {active === "schemes" ? <GenericManager isAdmin={isAdmin} module="schemes" items={schemes} editItem={(item) => setEditingGeneric({ module: "schemes", item })} deleteItem={deleteGeneric} /> : null}
         {active === "showrooms" && !isAdmin ? <ShowroomCards loading={loading} showrooms={showrooms} /> : null}
@@ -1107,10 +1120,11 @@ function ProductForm({ onCancel, onSave, product }: { onCancel: () => void; onSa
               {["Gold", "Diamond", "Silver", "Platinum", "Gemstone", "Coins & Bars"].map((value) => <option key={value}>{value}</option>)}
             </select>
           </label>
-          <label>Sub-category
-            <select onChange={(event) => setField("subCategory", event.target.value as Product["subCategory"])} value={draft.subCategory}>
-              {["Necklaces", "Rings", "Earrings", "Bangles", "Pendants", "Chains", "Nose Pins", "Anklets", "Bracelets", "Mangalsutra", "Men's Jewellery", "Kids' Collection"].map((value) => <option key={value}>{value}</option>)}
-            </select>
+          <label>Type of piece
+            <input list="piece-types" onChange={(event) => setField("subCategory", event.target.value)} placeholder="Choose or type" required value={draft.subCategory} />
+            <datalist id="piece-types">
+              {shopCategories.map((value) => <option key={value} value={value} />)}
+            </datalist>
           </label>
           <label>Quality / Purity
             <select onChange={(event) => setField("purityKt", Number(event.target.value) as Product["purityKt"])} value={draft.purityKt}>
@@ -1157,7 +1171,12 @@ function ProductDetail({ addToCart, isAdmin, onClose, onEdit, onOrder, product, 
   const [selected, setSelected] = useState(0);
   const price = calculateProductPrice(product, rate);
   const panel = usePanel(true, onClose);
-  const listed = [
+  const listed = price.rule ? [
+    { label: `Gold at ${formatINR(price.ratePerGram)} / g`, value: price.metalValue },
+    ...(price.makingCharges ? [{ label: price.makingCharges > 0 ? `Making (x${price.rule.multiplier})` : `Purity (x${price.rule.multiplier})`, value: price.makingCharges }] : []),
+    { label: "Labour", value: price.labourCharge },
+    ...(price.gst ? [{ label: `GST (${price.rule.gstPct}%)`, value: price.gst }] : [])
+  ] : [
     { label: "Metal value", value: price.metalValue },
     { label: "Making charges", value: price.makingCharges },
     { label: "GST (3%)", value: price.gst }
@@ -1206,7 +1225,7 @@ function ProductDetail({ addToCart, isAdmin, onClose, onEdit, onOrder, product, 
                 <li key={part.label}>
                   <span>{part.label}</span>
                   <strong>{formatINR(part.value)}</strong>
-                  <i style={{ width: `${(part.value / price.total) * 100}%` }} />
+                  <i style={{ width: `${Math.max(0, part.value / price.total) * 100}%` }} />
                 </li>
               ))}
             </ul>

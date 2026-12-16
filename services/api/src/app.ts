@@ -9,6 +9,7 @@ import { goldRatesRouter } from "./routes/goldRates";
 import { healthRouter } from "./routes/health";
 import { ordersRouter } from "./routes/orders";
 import { photosRouter } from "./routes/photos";
+import { pricingRouter } from "./routes/pricing";
 import { productsRouter } from "./routes/products";
 
 export const app = express();
@@ -28,6 +29,7 @@ app.use("/gold-rates", goldRatesRouter);
 app.use("/admin-data", adminDataRouter);
 app.use("/orders", ordersRouter);
 app.use("/products", productsRouter);
+app.use("/pricing", pricingRouter);
 
 app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
   if (error instanceof ZodError) {

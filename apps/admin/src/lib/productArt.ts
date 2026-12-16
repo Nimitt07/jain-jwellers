@@ -18,6 +18,17 @@ export function purityLabel(product: Pick<Product, "purityKt">) {
   return product.purityKt >= 900 ? `${product.purityKt} fine` : `${product.purityKt}K`;
 }
 
+function drawingKind(category: string) {
+  const name = category.toLowerCase();
+  if (/ring/.test(name)) return name.includes("men") && !name.includes("women") ? "Men's Jewellery" : "Rings";
+  if (/bangle|kada|bracelet/.test(name)) return "Bangles";
+  if (/mangal|guriya/.test(name)) return "Mangalsutra";
+  if (/necklace|haar|panchali|haaya|putli|chain/.test(name)) return "Necklaces";
+  if (/nose|bendi/.test(name)) return "Nose Pins";
+  if (/ear|jhum|tops/.test(name)) return "Earrings";
+  return category;
+}
+
 /** A drawing that stands in until the shop adds photos. Pieces of the same kind share one. */
 export function productDrawing(product: Product) {
   const key = [product.category, product.subCategory, product.metal].join("|");
@@ -51,7 +62,7 @@ export function productDrawing(product: Product) {
   ctx.shadowBlur = 34;
   ctx.shadowOffsetY = 26;
 
-  const kind = product.subCategory;
+  const kind = drawingKind(product.subCategory);
   if (product.category === "Coins & Bars") {
     disc(ctx, 320, 310, 170, metal);
     ctx.shadowColor = "transparent";

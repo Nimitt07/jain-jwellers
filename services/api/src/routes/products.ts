@@ -7,7 +7,7 @@ const productSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   category: z.enum(["Gold", "Diamond", "Silver", "Platinum", "Gemstone", "Coins & Bars"]),
-  subCategory: z.enum(["Necklaces", "Rings", "Earrings", "Bangles", "Pendants", "Chains", "Nose Pins", "Anklets", "Bracelets", "Mangalsutra", "Men's Jewellery", "Kids' Collection"]),
+  subCategory: z.string().trim().min(1, "Choose a category").max(60),
   metal: z.enum(["gold", "diamond", "silver", "platinum", "gemstone"]),
   purityKt: z.union([z.literal(18), z.literal(20), z.literal(22), z.literal(24), z.literal(925), z.literal(950)]),
   grossWeight: z.number().positive(),

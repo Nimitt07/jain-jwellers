@@ -7,7 +7,7 @@ function rowToProduct(row: Record<string, unknown>): Product {
     id: String(row.id),
     name: String(row.name),
     category: row.category as Product["category"],
-    subCategory: row.sub_category as Product["subCategory"],
+    subCategory: String(row.sub_category),
     metal: row.metal as Product["metal"],
     purityKt: Number(row.purity_kt) as Product["purityKt"],
     grossWeight: Number(row.gross_weight),

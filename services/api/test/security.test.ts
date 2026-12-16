@@ -153,6 +153,25 @@ test("the server sets the price, status and owner of a customer order", async ()
   assert.equal((await call("GET", "/orders", { token: customer })).data.orders[0].status, "Confirmed");
 });
 
+test("only the admin changes price formulas, and orders are charged with them", async () => {
+  const start = (await call("GET", "/pricing")).data.rules;
+  assert.deepEqual(start.map((rule: { purity: string; multiplier: number; labour: number }) => [rule.purity, rule.multiplier, rule.labour]),
+    [["20", 1.03, 2000], ["22", 1.1, 2000], ["general", 1, 2000]]);
+
+  const rules = [{ id: "kada", category: "Test kada", purity: "22", multiplier: 1.1, labour: 2000, gstPct: 0 }];
+  assert.equal((await call("PUT", "/pricing", { body: { rules } })).status, 401);
+  assert.equal((await call("PUT", "/pricing", { token: customer, body: { rules } })).status, 403);
+  assert.equal((await call("PUT", "/pricing", { token: admin, body: { rules: [...rules, { ...rules[0], id: "copy" }] } })).status, 400);
+  assert.equal((await call("PUT", "/pricing", { token: admin, body: { rules: [{ ...rules[0], multiplier: 110 }] } })).status, 400);
+  assert.equal((await call("PUT", "/pricing", { token: admin, body: { rules } })).status, 200);
+
+  await call("POST", "/gold-rates/override", { token: admin, body: { city: "Mumbai", date: "2026-12-16", rate22k: 6500, rate24k: 7000, rate20k: 6000, rate18k: 5300, silverRate: 90 } });
+  await call("PUT", "/products/JJ-KADA", { token: admin, body: { ...seedProducts[0], id: "JJ-KADA", subCategory: "Test kada", purityKt: 22, netWeight: 10, stockQty: 3 } });
+  const { data } = await call("POST", "/orders", { token: customer, body: { customer: "C", phone: "9000000000", productId: "JJ-KADA", qty: 1, paymentRef: "123456789012" } });
+  assert.equal(Math.round(data.order.total), 79000); // 7000 x 1.1 x 10 g + 2000
+  await call("PUT", "/pricing", { token: admin, body: { rules: start } });
+});
+
 test("orders placed at the same moment are all kept", async () => {
   const body = { customer: "C", phone: "9000000000", productId: "JJ-TEST", qty: 1, paymentRef: "123456789012" };
   const before = (await call("GET", "/orders", { token: admin })).data.orders.length;

@@ -19,6 +19,7 @@ export async function migrate() {
     await seedProductsIfEmpty(client);
     await moveOrdersToOwnTable(client);
     await moveEmbeddedPhotos(client);
+    await addFirstPricingRules(client);
     await ensureAdmin(client);
     await client.query("DELETE FROM app_sessions WHERE expires_at < now()");
     await client.query("DELETE FROM app_password_links WHERE expires_at < now()");
@@ -104,6 +105,18 @@ async function moveEmbeddedPhotos(client: PoolClient) {
     }
     await client.query("UPDATE admin_products SET images = $2 WHERE id = $1", [product.id, images]);
   }
+}
+
+async function addFirstPricingRules(client: PoolClient) {
+  const rules = [
+    { id: "bangles-20", category: "Bangles", purity: "20", multiplier: 1.03, labour: 2000, gstPct: 0 },
+    { id: "bangles-22", category: "Bangles", purity: "22", multiplier: 1.1, labour: 2000, gstPct: 0 },
+    { id: "bangles-general", category: "Bangles", purity: "general", multiplier: 1, labour: 2000, gstPct: 0 }
+  ];
+  await client.query(
+    "INSERT INTO admin_data (module, items) VALUES ('pricing', $1::jsonb) ON CONFLICT (module) DO NOTHING",
+    [JSON.stringify(rules)]
+  );
 }
 
 /** ADMIN_EMAIL and ADMIN_PASSWORD define the one admin. Changing either takes effect on the next start. */

@@ -2128,3 +2128,13 @@ tbody tr:hover td:last-child {
 .prerender a {
   color: var(--gold);
 }
+
+.pricing-note {
+  margin: 0 20px 14px;
+}
+
+.cell-input {
+  width: 92px;
+  min-width: 0;
+  padding: 8px 10px;
+}

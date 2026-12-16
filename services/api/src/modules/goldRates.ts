@@ -1,5 +1,6 @@
 import { currentDemoRate, type GoldRate } from "@jain-jewellers/shared";
 import { pool } from "../db/pool";
+import { getPricingRules } from "./pricing";
 
 let cachedRate: GoldRate = currentDemoRate;
 
@@ -17,14 +18,16 @@ function rowToGoldRate(row: Record<string, unknown>): GoldRate {
 
 export async function getCurrentGoldRate(city = "Mumbai"): Promise<GoldRate> {
   const result = await pool.query("SELECT * FROM admin_gold_rates WHERE city = $1", [city]);
+  const rules = await getPricingRules();
   if (result.rows[0]) {
     cachedRate = rowToGoldRate(result.rows[0]);
-    return cachedRate;
+    return { ...cachedRate, rules };
   }
 
   return {
     ...cachedRate,
-    city
+    city,
+    rules
   };
 }
 
