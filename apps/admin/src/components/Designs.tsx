@@ -1,0 +1,138 @@
+import { useEffect, useState } from "react";
+import { EyeOff, MessageCircle } from "lucide-react";
+import { shopCategories } from "@jain-jewellers/shared";
+import { api, errorMessage } from "../lib/api";
+import type { Showroom } from "../pages/App";
+import { Empty } from "./Storefront";
+
+type Design = { id: string; alt: string; thumb: string; full: string; color: string; photographer: string; photographerUrl: string; photoUrl: string };
+
+/** Unsplash asks for one link back to Unsplash itself, tagged with the app's name. */
+const UNSPLASH = "https://unsplash.com/?utm_source=jain_jewellers&utm_medium=referral";
+
+/** A shop number like 7000915454 becomes 917000915454, the form WhatsApp links need. */
+function whatsAppNumber(showrooms: Showroom[]) {
+  const digits = (showrooms.find((item) => item.phone)?.phone ?? "").replace(/\D/g, "");
+  if (digits.length === 10) return `91${digits}`;
+  return digits.length >= 11 ? digits : "";
+}
+
+/** Photos of gold designs from Unsplash, to show customers ideas the shop can make to order. */
+export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; onNotice: (text: string, problem?: boolean) => void; showrooms: Showroom[] }) {
+  const [category, setCategory] = useState<string>(shopCategories[0]);
+  const [designs, setDesigns] = useState<Design[]>([]);
+  const [page, setPage] = useState(1);
+  const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [open, setOpen] = useState<Design | null>(null);
+  const [tries, setTries] = useState(0);
+  const phone = whatsAppNumber(showrooms);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    api<{ items: Design[]; more: boolean }>(`/designs?category=${encodeURIComponent(category)}&page=${page}`)
+      .then((data) => {
+        if (cancelled) return;
+        // The same photo can come back on two pages.
+        setDesigns((current) => {
+          const list = page === 1 ? [] : current;
+          const seen = new Set(list.map((item) => item.id));
+          return [...list, ...data.items.filter((item) => !seen.has(item.id))];
+        });
+        setMore(data.more);
+      })
+      .catch((loadError) => {
+        if (!cancelled) setError(errorMessage(loadError));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [category, page, tries]);
+
+  function choose(name: string) {
+    if (name === category) return;
+    setDesigns([]);
+    setPage(1);
+    setCategory(name);
+  }
+
+  function askLink(design: Design) {
+    const text = `Namaste, I like this ${category.toLowerCase()} design: ${design.photoUrl.split("?")[0]} . Can you make something like it? Please tell me the price.`;
+    return phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  }
+
+  async function hide(design: Design) {
+    try {
+      await api("/designs/hide", { method: "POST", body: { id: design.id } });
+      setDesigns((current) => current.filter((item) => item.id !== design.id));
+      setOpen(null);
+      onNotice("That photo is hidden for every visitor.");
+    } catch (hideError) {
+      onNotice(errorMessage(hideError), true);
+    }
+  }
+
+  return (
+    <section className="designs">
+      <div className="designs-head">
+        <p>
+          Photos of gold designs from <a href={UNSPLASH} rel="noreferrer" target="_blank">Unsplash</a> photographers. They are not our
+          pieces. If you like one, ask us and we will tell you the price to make something like it.
+        </p>
+      </div>
+      <div className="chips" role="group" aria-label="Type of piece">
+        {shopCategories.map((name) => (
+          <button aria-pressed={category === name} className="chip" key={name} onClick={() => choose(name)} type="button">{name}</button>
+        ))}
+      </div>
+
+      {error && !designs.length ? (
+        <Empty title="Designs are not available" action={<button className="button" onClick={() => setTries((count) => count + 1)} type="button">Try again</button>}>
+          {error}
+        </Empty>
+      ) : null}
+      {!error && !loading && !designs.length ? <Empty title="No designs found">Try another type of piece.</Empty> : null}
+
+      <ul className="design-grid">
+        {designs.map((design) => (
+          <li key={design.id}>
+            <button className="design-photo" onClick={() => setOpen(design)} style={{ background: design.color }} type="button">
+              <img alt={design.alt} loading="lazy" src={design.thumb} />
+            </button>
+            <p className="design-credit">
+              Photo by <a href={design.photographerUrl} rel="noreferrer" target="_blank">{design.photographer}</a> on{" "}
+              <a href={UNSPLASH} rel="noreferrer" target="_blank">Unsplash</a>
+            </p>
+            <a className="button design-ask" href={askLink(design)} rel="noreferrer" target="_blank"><MessageCircle size={16} /> Ask about this design</a>
+            {isAdmin ? <button className="small-button danger" onClick={() => void hide(design)} type="button"><EyeOff size={15} /> Hide</button> : null}
+          </li>
+        ))}
+        {loading ? Array.from({ length: designs.length ? 4 : 8 }, (_, index) => <li className="skeleton design-skeleton" key={`s${index}`} />) : null}
+      </ul>
+
+      {more && !loading ? (
+        <div className="design-more"><button className="button ghost" onClick={() => setPage((current) => current + 1)} type="button">Show more designs</button></div>
+      ) : null}
+      {error && designs.length ? <p className="subtext">{error}</p> : null}
+
+      {open ? (
+        <div className="design-view" onClick={() => setOpen(null)} role="dialog" aria-modal="true" aria-label={open.alt}>
+          <figure onClick={(event) => event.stopPropagation()}>
+            <img alt={open.alt} src={open.full} />
+            <figcaption>
+              <span>Photo by <a href={open.photographerUrl} rel="noreferrer" target="_blank">{open.photographer}</a> on <a href={UNSPLASH} rel="noreferrer" target="_blank">Unsplash</a>. Not our piece.</span>
+              <a className="button" href={askLink(open)} rel="noreferrer" target="_blank"><MessageCircle size={16} /> Ask about this design</a>
+              <button className="button ghost" onClick={() => setOpen(null)} type="button">Close</button>
+            </figcaption>
+          </figure>
+        </div>
+      ) : null}
+    </section>
+  );
+}

@@ -5,6 +5,7 @@ import { ZodError } from "zod";
 import { adminDataRouter } from "./routes/adminData";
 import { authRouter } from "./routes/auth";
 import { catalogueRouter } from "./routes/catalogue";
+import { designsRouter } from "./routes/designs";
 import { goldRatesRouter } from "./routes/goldRates";
 import { healthRouter } from "./routes/health";
 import { ordersRouter } from "./routes/orders";
@@ -30,6 +31,7 @@ app.use("/admin-data", adminDataRouter);
 app.use("/orders", ordersRouter);
 app.use("/products", productsRouter);
 app.use("/pricing", pricingRouter);
+app.use("/designs", designsRouter);
 
 app.use((error: unknown, _request: express.Request, response: express.Response, _next: express.NextFunction) => {
   if (error instanceof ZodError) {

@@ -5,6 +5,6 @@
   "outputDirectory": "apps/admin/dist",
   "rewrites": [
     { "source": "/product/:path*", "destination": "/index.html" },
-    { "source": "/(orders|signin|set-password)", "destination": "/index.html" }
+    { "source": "/(orders|designs|signin|set-password)", "destination": "/index.html" }
   ]
 }

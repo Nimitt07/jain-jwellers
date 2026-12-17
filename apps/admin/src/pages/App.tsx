@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
   Bell,
+  Sparkles,
   Calculator,
   ChartNoAxesCombined,
   Download,
@@ -31,6 +32,7 @@ import { getProductImage, productDrawing, purityLabel, referencePhoto } from "..
 import { ArmourRing } from "../components/ArmourRing";
 import { GoogleButton } from "../components/GoogleButton";
 import { PricingRules } from "../components/PricingRules";
+import { Designs } from "../components/Designs";
 import { Amount, Count, OrderTracker, RateBoard, Shop, ShowroomCards } from "../components/Storefront";
 import { applyHead, builtShopData, pageHead, pagePath, productHead, productPath, readPath, type Page } from "../lib/seo";
 import { isRealPhoto, photoUrl, preparePhoto, uploadPhoto, type PreparedPhoto } from "../lib/photos";
@@ -38,6 +40,7 @@ import { isRealPhoto, photoUrl, preparePhoto, uploadPhoto, type PreparedPhoto } 
 const modules = [
   { id: "dashboard", label: "Analytics", icon: ChartNoAxesCombined },
   { id: "products", label: "Products", icon: Gem },
+  { id: "designs", label: "Designs", icon: Sparkles },
   { id: "orders", label: "Orders", icon: PackageCheck },
   { id: "schemes", label: "Schemes", icon: WalletCards },
   { id: "rates", label: "Gold Rates", icon: ReceiptText },
@@ -47,7 +50,7 @@ const modules = [
   { id: "users", label: "Users & Loyalty", icon: Users }
 ] as const;
 
-const customerModules: ModuleId[] = ["products", "orders", "rates", "showrooms"];
+const customerModules: ModuleId[] = ["products", "designs", "orders", "rates", "showrooms"];
 
 type ModuleId = (typeof modules)[number]["id"];
 type Notice = { id: number; text: string; problem: boolean };
@@ -622,7 +625,7 @@ export function App() {
         {showShop ? null : (
           <div className="topline">
             <h1>{!isAdmin && active === "orders" ? "Your orders" : modules.find((module) => module.id === active)?.label}</h1>
-            {isAdmin && active !== "pricing" ? (
+            {isAdmin && active !== "pricing" && active !== "designs" ? (
               <div className="toolbar">
                 <button className="button ghost" onClick={resetDemoData} type="button">Reset data</button>
                 <button className="button ghost" onClick={downloadCsv} type="button"><Download size={16} /> Export CSV</button>
@@ -670,6 +673,7 @@ export function App() {
           />
         ) : null}
         {active === "rates" && !isAdmin ? <RateBoard rate={rate} /> : null}
+        {active === "designs" ? <Designs isAdmin={isAdmin} onNotice={setNotice} showrooms={showrooms} /> : null}
         {active === "pricing" && isAdmin ? (
           <PricingRules products={products} rate={rate} onSaved={(rules, message) => {
             const next = { ...rate, rules };

@@ -172,6 +172,15 @@ test("only the admin changes price formulas, and orders are charged with them", 
   await call("PUT", "/pricing", { token: admin, body: { rules: start } });
 });
 
+test("design ideas only search the shop's categories, and only the admin hides one", async () => {
+  assert.equal((await call("GET", "/designs?category=cars")).status, 400);
+  // No Unsplash key in tests: the page is told it is not set up, and nothing is asked of Unsplash.
+  assert.equal((await call("GET", "/designs?category=Bangles")).status, 503);
+  assert.equal((await call("POST", "/designs/hide", { body: { id: "abc123" } })).status, 401);
+  assert.equal((await call("POST", "/designs/hide", { token: customer, body: { id: "abc123" } })).status, 403);
+  assert.equal((await call("POST", "/designs/hide", { token: admin, body: { id: "abc123" } })).status, 200);
+});
+
 test("orders placed at the same moment are all kept", async () => {
   const body = { customer: "C", phone: "9000000000", productId: "JJ-TEST", qty: 1, paymentRef: "123456789012" };
   const before = (await call("GET", "/orders", { token: admin })).data.orders.length;

@@ -255,7 +255,7 @@ export function ShowroomCards({ loading, showrooms }: { loading: boolean; showro
   );
 }
 
-function Empty({ action, children, title }: { action?: ReactNode; children: ReactNode; title: string }) {
+export function Empty({ action, children, title }: { action?: ReactNode; children: ReactNode; title: string }) {
   return (
     <div className="empty">
       <h3>{title}</h3>

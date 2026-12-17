@@ -3,12 +3,12 @@ import type { Showroom } from "../pages/App";
 
 /** Shared by the website and by prerender.ts, so Google reads the same titles and prices that visitors see. */
 
-export type Page = "products" | "orders" | "rates" | "showrooms";
+export type Page = "products" | "designs" | "orders" | "rates" | "showrooms";
 export type Head = { path: string; title: string; description: string; data?: object };
 export type ShopData = { products: Product[]; rate: GoldRate; showrooms: Showroom[] };
 
 const SHOP = "Jain Jewellers";
-const pagePaths: Record<Page, string> = { products: "/", orders: "/orders", rates: "/rates", showrooms: "/showrooms" };
+const pagePaths: Record<Page, string> = { products: "/", designs: "/designs", orders: "/orders", rates: "/rates", showrooms: "/showrooms" };
 
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 export const pagePath = (page: Page) => pagePaths[page];
@@ -47,6 +47,9 @@ export function pageHead(page: Page, showrooms: Showroom[], site: string): Head 
       description: `Visit ${SHOP}${inCity}. Address, phone number, opening hours and services.`,
       data: storeData(showrooms, site)
     };
+  }
+  if (page === "designs") {
+    return { path, title: `Gold jewellery design ideas | ${SHOP}`, description: `Necklace, jhumka, bangle, ring and mangalsutra design ideas. Ask ${SHOP}${inCity} to make one for you.` };
   }
   if (page === "orders") return { path, title: `Your orders | ${SHOP}`, description: `Follow your ${SHOP} orders.` };
   return {
