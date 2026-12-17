@@ -64,7 +64,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
 
   function askLink(design: Design) {
     const text = `Namaste, I like this ${category.toLowerCase()} design: ${design.photoUrl.split("?")[0]} . Can you make something like it? Please tell me the price.`;
-    return phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
   }
 
   async function hide(design: Design) {
@@ -109,7 +109,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
               Photo by <a href={design.photographerUrl} rel="noreferrer" target="_blank">{design.photographer}</a> on{" "}
               <a href={UNSPLASH} rel="noreferrer" target="_blank">Unsplash</a>
             </p>
-            <a className="button design-ask" href={askLink(design)} rel="noreferrer" target="_blank"><MessageCircle size={16} /> Ask about this design</a>
+            {phone ? <a className="button design-ask" href={askLink(design)} rel="noreferrer" target="_blank"><MessageCircle size={16} /> Ask about this design</a> : null}
             {isAdmin ? <button className="small-button danger" onClick={() => void hide(design)} type="button"><EyeOff size={15} /> Hide</button> : null}
           </li>
         ))}
@@ -127,7 +127,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
             <img alt={open.alt} src={open.full} />
             <figcaption>
               <span>Photo by <a href={open.photographerUrl} rel="noreferrer" target="_blank">{open.photographer}</a> on <a href={UNSPLASH} rel="noreferrer" target="_blank">Unsplash</a>. Not our piece.</span>
-              <a className="button" href={askLink(open)} rel="noreferrer" target="_blank"><MessageCircle size={16} /> Ask about this design</a>
+              {phone ? <a className="button" href={askLink(open)} rel="noreferrer" target="_blank"><MessageCircle size={16} /> Ask about this design</a> : null}
               <button className="button ghost" onClick={() => setOpen(null)} type="button">Close</button>
             </figcaption>
           </figure>
