@@ -235,6 +235,10 @@ test("a password link works once, replaces the last one, and is refused for the 
 
 test("bad requests get an error and do not stop the API", async () => {
   assert.equal((await call("POST", "/gold-rates/override", { token: admin, body: {} })).status, 400);
+  const perTenGrams = { city: "Mumbai", date: "2026-12-17", rate22k: 128500, rate24k: 128500, rate20k: 128500, rate18k: 128500, silverRate: 153000 };
+  const refused = await call("POST", "/gold-rates/override", { token: admin, body: perTenGrams });
+  assert.equal(refused.status, 400);
+  assert.match(refused.data.error, /per 10 g/);
   const broken = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" });
   assert.equal(broken.status, 400);
   assert.equal((await call("GET", "/health")).status, 200);

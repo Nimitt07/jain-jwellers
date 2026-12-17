@@ -1426,7 +1426,7 @@ function Rates({
       <div className="panel-header">
         <div>
           <h2>Gold and silver rate management</h2>
-          <p className="subtext">Silver products use the silver rate per gram instantly, just like gold products use 18K, 22K or 24K rates.</p>
+          <p className="subtext">Enter gold per 10 g and silver per kg, as the market quotes them. The site works out the price per gram for every piece.</p>
         </div>
         <button className="button ghost" onClick={() => setNotice("Automatic rates are not connected yet. Please enter today's rates by hand.")} type="button">Sync bullion API</button>
       </div>
@@ -1437,20 +1437,20 @@ function Rates({
         <label>Date
           <input onChange={(event) => setDraft({ ...draft, date: event.target.value })} type="date" value={draft.date} />
         </label>
-        <label>22K rate
-          <input onChange={(event) => setDraft({ ...draft, rate22k: Number(event.target.value) })} type="number" value={draft.rate22k} />
+        <label>22K gold, ₹ per 10 g
+          <input min="0" onChange={(event) => setDraft({ ...draft, rate22k: Number(event.target.value) / 10 })} step="1" type="number" value={Math.round(draft.rate22k * 10)} />
         </label>
-        <label>24K rate
-          <input onChange={(event) => setDraft({ ...draft, rate24k: Number(event.target.value) })} type="number" value={draft.rate24k} />
+        <label>24K gold, ₹ per 10 g
+          <input min="0" onChange={(event) => setDraft({ ...draft, rate24k: Number(event.target.value) / 10 })} step="1" type="number" value={Math.round(draft.rate24k * 10)} />
         </label>
-        <label>20K rate
-          <input onChange={(event) => setDraft({ ...draft, rate20k: Number(event.target.value) })} type="number" value={draft.rate20k} />
+        <label>20K gold, ₹ per 10 g
+          <input min="0" onChange={(event) => setDraft({ ...draft, rate20k: Number(event.target.value) / 10 })} step="1" type="number" value={Math.round(draft.rate20k * 10)} />
         </label>
-        <label>18K rate
-          <input onChange={(event) => setDraft({ ...draft, rate18k: Number(event.target.value) })} type="number" value={draft.rate18k} />
+        <label>18K gold, ₹ per 10 g
+          <input min="0" onChange={(event) => setDraft({ ...draft, rate18k: Number(event.target.value) / 10 })} step="1" type="number" value={Math.round(draft.rate18k * 10)} />
         </label>
-        <label>Silver rate
-          <input onChange={(event) => setDraft({ ...draft, silverRate: Number(event.target.value) })} type="number" value={draft.silverRate} />
+        <label>Silver, ₹ per kg
+          <input min="0" onChange={(event) => setDraft({ ...draft, silverRate: Number(event.target.value) / 1000 })} step="1" type="number" value={Math.round(draft.silverRate * 1000)} />
         </label>
         <div className="form-actions">
           <button className="button" disabled={!isAdmin} type="submit">Save rates</button>
