@@ -44,6 +44,9 @@ const searches: Record<string, string> = {
   "Bendi": "maang tikka"
 };
 
+/** Photos whose description says they are not gold jewellery a shop would show. Anything else the admin can hide. */
+const offTopic = /\b(silver|platinum|turquoise|snake|skull|masonic|tattoo|face paint|paint|shirt|pants|jeans|dress|car|food|fruit|cat|dog|statue|watch|coin purse|toy|cake)s?\b/i;
+
 const cache = new Map<string, { at: number; items: Design[]; more: boolean }>();
 
 export const designsReady = () => Boolean(env.UNSPLASH_ACCESS_KEY);
@@ -91,6 +94,7 @@ export async function findDesigns(category: string, page: number): Promise<{ ite
     const items = data.results
       // Unsplash+ photos are paid. Only the free ones may be shown.
       .filter((photo) => !photo.premium && !photo.plus && !photo.urls.raw.includes("plus.unsplash.com"))
+      .filter((photo) => !offTopic.test(photo.alt_description ?? ""))
       .map((photo) => ({
         id: photo.id,
         alt: photo.alt_description ?? "Jewellery design",
