@@ -119,14 +119,18 @@ export async function findDesigns(category: string, page: number): Promise<Found
   return combine(searches[category] ?? [category], page);
 }
 
-/** A visitor's own words, always kept to gold jewellery: "peacock" searches "gold peacock jewellery". */
-export function searchWords(text: string): string {
+/**
+ * A visitor's own words, kept to jewellery. Words that already name a piece are searched as they are;
+ * other words are searched with "jewelry" and with "necklace", so "peacock" finds peacock jewellery, not birds.
+ */
+export function searchWords(text: string): string[] {
   const words = text.toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim();
-  return `${/\bgold\b/.test(words) ? "" : "gold "}${words}${/jewel|necklace|ring|bangle|earring|jhum|chain|pendant|mangal|tikka|nath/.test(words) ? "" : " jewellery"}`;
+  if (/jewel|necklace|ring|bangle|earring|jhum|chain|pendant|mangal|tikka|nath|choker|kada/.test(words)) return [words];
+  return [`${words} jewelry`, `${words} necklace`];
 }
 
 export async function searchDesigns(text: string, page: number): Promise<Found> {
-  return combine([searchWords(text)], page);
+  return combine(searchWords(text), page);
 }
 
 async function combine(queries: string[], page: number): Promise<Found> {

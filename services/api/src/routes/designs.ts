@@ -5,8 +5,8 @@ import { designsReady, findDesigns, hideDesign, isDesignCategory, searchDesigns 
 
 export const designsRouter = Router();
 
-/** Each visitor may run 20 searches of their own an hour, so nobody can use up the shop's free Unsplash allowance. */
-const SEARCHES_PER_HOUR = 20;
+/** Each visitor may run 12 searches of their own an hour, so nobody can use up the shop's free Unsplash allowance. */
+const SEARCHES_PER_HOUR = 12;
 const searchesBy = new Map<string, number[]>();
 
 function allowSearch(visitor: string): boolean {
