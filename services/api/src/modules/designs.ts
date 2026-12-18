@@ -15,7 +15,7 @@ export type Design = {
 };
 
 const REFERRAL = "utm_source=jain_jewellers&utm_medium=referral";
-const PER_PAGE = 24;
+const PER_PAGE = 30; // The most Unsplash gives in one search.
 const MAX_PAGE = 20;
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -47,7 +47,7 @@ const searches: Record<string, string> = {
 /** Photos whose description says they are not gold jewellery a shop would show. Anything else the admin can hide. */
 const offTopic = /\b(silver|platinum|turquoise|snake|skull|masonic|tattoo|face paint|paint|shirt|pants|jeans|dress|car|food|fruit|cat|dog|statue|watch|coin purse|toy|cake)s?\b/i;
 
-const cache = new Map<string, { at: number; items: Design[]; more: boolean }>();
+const cache = new Map<string, { at: number; items: Design[]; more: boolean; total: number }>();
 
 export const designsReady = () => Boolean(env.UNSPLASH_ACCESS_KEY);
 export const isDesignCategory = (category: string) => (shopCategories as readonly string[]).includes(category);
@@ -79,7 +79,7 @@ type UnsplashPhoto = {
 };
 
 /** One page of designs for a type of piece. Each page is asked of Unsplash at most once a day. */
-export async function findDesigns(category: string, page: number): Promise<{ items: Design[]; more: boolean }> {
+export async function findDesigns(category: string, page: number): Promise<{ items: Design[]; more: boolean; total: number }> {
   const query = searches[category] ?? category;
   const key = `${query}|${page}`;
   const saved = cache.get(key);
@@ -90,7 +90,7 @@ export async function findDesigns(category: string, page: number): Promise<{ ite
     url.search = new URLSearchParams({ query, page: String(page), per_page: String(PER_PAGE), content_filter: "high" }).toString();
     const response = await fetch(url, { headers: { Authorization: `Client-ID ${env.UNSPLASH_ACCESS_KEY}`, "Accept-Version": "v1" } });
     if (!response.ok) throw new Error(`Unsplash answered ${response.status}`);
-    const data = await response.json() as { total_pages: number; results: UnsplashPhoto[] };
+    const data = await response.json() as { total: number; total_pages: number; results: UnsplashPhoto[] };
     const items = data.results
       // Unsplash+ photos are paid. Only the free ones may be shown.
       .filter((photo) => !photo.premium && !photo.plus && !photo.urls.raw.includes("plus.unsplash.com"))
@@ -105,10 +105,10 @@ export async function findDesigns(category: string, page: number): Promise<{ ite
         photographerUrl: `${photo.user.links.html}?${REFERRAL}`,
         photoUrl: `${photo.links.html}?${REFERRAL}`
       }));
-    found = { at: Date.now(), items, more: page < Math.min(data.total_pages, MAX_PAGE) };
+    found = { at: Date.now(), items, more: page < Math.min(data.total_pages, MAX_PAGE), total: data.total };
     cache.set(key, found);
   }
 
   const hidden = new Set(await hiddenDesigns());
-  return { items: found.items.filter((item) => !hidden.has(item.id)), more: found.more };
+  return { items: found.items.filter((item) => !hidden.has(item.id)), more: found.more, total: found.total };
 }
