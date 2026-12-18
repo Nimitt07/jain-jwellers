@@ -35,7 +35,7 @@ const searches: Record<string, string[]> = {
   "Jhumke (carry)": ["jhumka", "gold jhumka"],
   "Jhumke (katori)": ["jhumka earrings", "gold bell earrings"],
   "Jhumke (double katori)": ["temple jhumka", "indian gold earrings"],
-  "Jhumke (triple katori)": ["bridal jhumka", "kundan earrings"],
+  "Jhumke (triple katori)": ["indian earrings", "bridal jhumka", "kundan earrings"],
   "Tops": ["gold stud earrings", "stud earrings"],
   "Ring (men)": ["men gold ring", "signet ring"],
   "Ring (women)": ["gold ring", "gold solitaire ring"],
