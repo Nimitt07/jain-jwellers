@@ -17,37 +17,39 @@ export type Design = {
 const REFERRAL = "utm_source=jain_jewellers&utm_medium=referral";
 const PER_PAGE = 30; // The most Unsplash gives in one search.
 const MAX_PAGE = 20;
-const DAY = 24 * 60 * 60 * 1000;
 
-/** What Unsplash is asked for each type of piece. Plain words find more, so "gold" is added to each. */
-const searches: Record<string, string> = {
-  "Necklace": "gold necklace",
-  "Haar": "indian gold necklace",
-  "Bangles": "gold bangles",
-  "Mangalsutra (single)": "mangalsutra",
-  "Mangalsutra (double)": "mangalsutra",
-  "Mangalsutra guriya (old design)": "mangalsutra",
-  "Mangalsutra guriya (new design)": "mangalsutra",
-  "Panchali": "indian bridal gold necklace",
-  "Earrings": "gold earrings",
-  "Jhumke (carry)": "jhumka",
-  "Jhumke (katori)": "jhumka",
-  "Jhumke (double katori)": "jhumka",
-  "Jhumke (triple katori)": "jhumka",
-  "Tops": "gold stud earrings",
-  "Ring (men)": "men gold ring",
-  "Ring (women)": "gold ring",
-  "Haaya": "gold choker necklace",
-  "Putli": "gold coin necklace",
-  "Nose nath": "nose ring gold",
-  "Nose kate": "gold nose pin",
-  "Bendi": "maang tikka"
+/**
+ * What Unsplash is asked for each type of piece. Several words find more photos and give each variety its own;
+ * Unsplash does not know words like "katori", so those varieties use nearby words.
+ */
+const searches: Record<string, string[]> = {
+  "Necklace": ["gold necklace", "gold pendant necklace"],
+  "Haar": ["indian gold necklace", "gold haar"],
+  "Bangles": ["gold bangles", "gold kada"],
+  "Mangalsutra (single)": ["mangalsutra", "black bead necklace", "gold pendant necklace"],
+  "Mangalsutra (double)": ["mangalsutra", "black beads gold necklace", "layered gold necklace"],
+  "Mangalsutra guriya (old design)": ["mangalsutra", "antique gold pendant", "indian wedding jewellery"],
+  "Mangalsutra guriya (new design)": ["mangalsutra", "minimal gold pendant", "black bead necklace"],
+  "Panchali": ["indian bridal gold necklace", "layered gold necklace"],
+  "Earrings": ["gold earrings", "gold drop earrings"],
+  "Jhumke (carry)": ["jhumka", "gold jhumka"],
+  "Jhumke (katori)": ["jhumka earrings", "gold bell earrings"],
+  "Jhumke (double katori)": ["temple jhumka", "indian gold earrings"],
+  "Jhumke (triple katori)": ["bridal jhumka", "kundan earrings"],
+  "Tops": ["gold stud earrings", "stud earrings"],
+  "Ring (men)": ["men gold ring", "signet ring"],
+  "Ring (women)": ["gold ring", "gold solitaire ring"],
+  "Haaya": ["gold choker necklace", "choker necklace"],
+  "Putli": ["gold coin necklace", "coin necklace"],
+  "Nose nath": ["nose ring gold", "nath"],
+  "Nose kate": ["gold nose pin", "nose stud"],
+  "Bendi": ["maang tikka", "indian bridal headpiece", "matha patti"]
 };
 
 /** Photos whose description says they are not gold jewellery a shop would show. Anything else the admin can hide. */
 const offTopic = /\b(silver|platinum|turquoise|snake|skull|masonic|tattoo|face paint|paint|shirt|pants|jeans|dress|car|food|fruit|cat|dog|statue|watch|coin purse|toy|cake)s?\b/i;
 
-const cache = new Map<string, { at: number; items: Design[]; more: boolean; total: number }>();
+type Found = { items: Design[]; more: boolean; total: number };
 
 export const designsReady = () => Boolean(env.UNSPLASH_ACCESS_KEY);
 export const isDesignCategory = (category: string) => (shopCategories as readonly string[]).includes(category);
@@ -78,37 +80,58 @@ type UnsplashPhoto = {
   user: { name: string; links: { html: string } };
 };
 
-/** One page of designs for a type of piece. Each page is asked of Unsplash at most once a day. */
-export async function findDesigns(category: string, page: number): Promise<{ items: Design[]; more: boolean; total: number }> {
-  const query = searches[category] ?? category;
+/** One page of one search, from the database if it was asked of Unsplash in the last day. */
+async function searchPage(query: string, page: number): Promise<Found> {
   const key = `${query}|${page}`;
-  const saved = cache.get(key);
-  let found = saved && Date.now() - saved.at < DAY ? saved : undefined;
+  const saved = await pool.query<{ result: Found }>("SELECT result FROM design_searches WHERE search = $1 AND saved_at > now() - interval '1 day'", [key]);
+  if (saved.rows[0]) return saved.rows[0].result;
 
-  if (!found) {
-    const url = new URL("https://api.unsplash.com/search/photos");
-    url.search = new URLSearchParams({ query, page: String(page), per_page: String(PER_PAGE), content_filter: "high" }).toString();
-    const response = await fetch(url, { headers: { Authorization: `Client-ID ${env.UNSPLASH_ACCESS_KEY}`, "Accept-Version": "v1" } });
-    if (!response.ok) throw new Error(`Unsplash answered ${response.status}`);
-    const data = await response.json() as { total: number; total_pages: number; results: UnsplashPhoto[] };
-    const items = data.results
-      // Unsplash+ photos are paid. Only the free ones may be shown.
-      .filter((photo) => !photo.premium && !photo.plus && !photo.urls.raw.includes("plus.unsplash.com"))
-      .filter((photo) => !offTopic.test(photo.alt_description ?? ""))
-      .map((photo) => ({
-        id: photo.id,
-        alt: photo.alt_description ?? "Jewellery design",
-        thumb: photo.urls.small,
-        full: photo.urls.regular,
-        color: photo.color ?? "#1a2026",
-        photographer: photo.user.name,
-        photographerUrl: `${photo.user.links.html}?${REFERRAL}`,
-        photoUrl: `${photo.links.html}?${REFERRAL}`
-      }));
-    found = { at: Date.now(), items, more: page < Math.min(data.total_pages, MAX_PAGE), total: data.total };
-    cache.set(key, found);
-  }
+  const url = new URL("https://api.unsplash.com/search/photos");
+  url.search = new URLSearchParams({ query, page: String(page), per_page: String(PER_PAGE), content_filter: "high" }).toString();
+  const response = await fetch(url, { headers: { Authorization: `Client-ID ${env.UNSPLASH_ACCESS_KEY}`, "Accept-Version": "v1" } });
+  if (!response.ok) throw new Error(`Unsplash answered ${response.status}`);
+  const data = await response.json() as { total: number; total_pages: number; results: UnsplashPhoto[] };
+  const items = data.results
+    // Unsplash+ photos are paid. Only the free ones may be shown.
+    .filter((photo) => !photo.premium && !photo.plus && !photo.urls.raw.includes("plus.unsplash.com"))
+    .filter((photo) => !offTopic.test(photo.alt_description ?? ""))
+    .map((photo) => ({
+      id: photo.id,
+      alt: photo.alt_description ?? "Jewellery design",
+      thumb: photo.urls.small,
+      full: photo.urls.regular,
+      color: photo.color ?? "#1a2026",
+      photographer: photo.user.name,
+      photographerUrl: `${photo.user.links.html}?${REFERRAL}`,
+      photoUrl: `${photo.links.html}?${REFERRAL}`
+    }));
+  const found = { items, more: page < Math.min(data.total_pages, MAX_PAGE), total: data.total };
+  await pool.query(
+    `INSERT INTO design_searches (search, result, saved_at) VALUES ($1, $2::jsonb, now())
+     ON CONFLICT (search) DO UPDATE SET result = EXCLUDED.result, saved_at = now()`,
+    [key, JSON.stringify(found)]
+  );
+  return found;
+}
+
+/** One page of designs for a type of piece: the same page of each of its searches, taken in turn. */
+export async function findDesigns(category: string, page: number): Promise<Found> {
+  const queries = searches[category] ?? [category];
+  const answers = await Promise.allSettled(queries.map((query) => searchPage(query, page)));
+  const found = answers.flatMap((answer) => (answer.status === "fulfilled" ? [answer.value] : []));
+  if (!found.length) throw (answers[0] as PromiseRejectedResult).reason;
 
   const hidden = new Set(await hiddenDesigns());
-  return { items: found.items.filter((item) => !hidden.has(item.id)), more: found.more, total: found.total };
+  const seen = new Set<string>();
+  const items: Design[] = [];
+  for (let index = 0; found.some((result) => index < result.items.length); index += 1) {
+    for (const result of found) {
+      const item = result.items[index];
+      if (item && !hidden.has(item.id) && !seen.has(item.id)) {
+        seen.add(item.id);
+        items.push(item);
+      }
+    }
+  }
+  return { items, more: found.some((result) => result.more), total: found.reduce((sum, result) => sum + result.total, 0) };
 }

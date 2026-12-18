@@ -55,6 +55,13 @@ export const tables = `
 
   ALTER TABLE app_users ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE;
 
+  -- Unsplash search results kept for a day, so a sleeping server does not search again.
+  CREATE TABLE IF NOT EXISTS design_searches (
+    search TEXT PRIMARY KEY,
+    result JSONB NOT NULL,
+    saved_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+
   CREATE TABLE IF NOT EXISTS app_password_links (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL UNIQUE REFERENCES app_users(id) ON DELETE CASCADE,

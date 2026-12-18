@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EyeOff, MessageCircle } from "lucide-react";
 import { shopCategories } from "@jain-jewellers/shared";
 import { api, errorMessage } from "../lib/api";
@@ -27,6 +27,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Design | null>(null);
   const [tries, setTries] = useState(0);
+  const shownRef = useRef<Design[]>([]);
   const phone = whatsAppNumber(showrooms);
 
   useEffect(() => {
@@ -37,12 +38,14 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
       .then((data) => {
         if (cancelled) return;
         // The same photo can come back on two pages.
-        setDesigns((current) => {
-          const list = page === 1 ? [] : current;
-          const seen = new Set(list.map((item) => item.id));
-          return [...list, ...data.items.filter((item) => !seen.has(item.id))];
-        });
+        const list = page === 1 ? [] : shownRef.current;
+        const seen = new Set(list.map((item) => item.id));
+        const fresh = data.items.filter((item) => !seen.has(item.id));
+        shownRef.current = [...list, ...fresh];
+        setDesigns(shownRef.current);
         setMore(data.more);
+        // A page with only photos already shown: fetch the next one instead of showing nothing new.
+        if (!fresh.length && data.more && page < 20) setPage(page + 1);
       })
       .catch((loadError) => {
         if (!cancelled) setError(errorMessage(loadError));
@@ -57,6 +60,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
 
   function choose(name: string) {
     if (name === category) return;
+    shownRef.current = [];
     setDesigns([]);
     setPage(1);
     setCategory(name);
@@ -70,7 +74,8 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
   async function hide(design: Design) {
     try {
       await api("/designs/hide", { method: "POST", body: { id: design.id } });
-      setDesigns((current) => current.filter((item) => item.id !== design.id));
+      shownRef.current = shownRef.current.filter((item) => item.id !== design.id);
+      setDesigns(shownRef.current);
       setOpen(null);
       onNotice("That photo is hidden for every visitor.");
     } catch (hideError) {
