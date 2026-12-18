@@ -116,7 +116,20 @@ async function searchPage(query: string, page: number): Promise<Found> {
 
 /** One page of designs for a type of piece: the same page of each of its searches, taken in turn. */
 export async function findDesigns(category: string, page: number): Promise<Found> {
-  const queries = searches[category] ?? [category];
+  return combine(searches[category] ?? [category], page);
+}
+
+/** A visitor's own words, always kept to gold jewellery: "peacock" searches "gold peacock jewellery". */
+export function searchWords(text: string): string {
+  const words = text.toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim();
+  return `${/\bgold\b/.test(words) ? "" : "gold "}${words}${/jewel|necklace|ring|bangle|earring|jhum|chain|pendant|mangal|tikka|nath/.test(words) ? "" : " jewellery"}`;
+}
+
+export async function searchDesigns(text: string, page: number): Promise<Found> {
+  return combine([searchWords(text)], page);
+}
+
+async function combine(queries: string[], page: number): Promise<Found> {
   const answers = await Promise.allSettled(queries.map((query) => searchPage(query, page)));
   const found = answers.flatMap((answer) => (answer.status === "fulfilled" ? [answer.value] : []));
   if (!found.length) throw (answers[0] as PromiseRejectedResult).reason;

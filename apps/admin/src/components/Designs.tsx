@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { EyeOff, MessageCircle } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { EyeOff, MessageCircle, Search } from "lucide-react";
 import { shopCategories } from "@jain-jewellers/shared";
 import { api, errorMessage } from "../lib/api";
 import type { Showroom } from "../pages/App";
@@ -20,6 +20,9 @@ function whatsAppNumber(showrooms: Showroom[]) {
 /** Photos of gold designs from Unsplash, to show customers ideas the shop can make to order. */
 export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; onNotice: (text: string, problem?: boolean) => void; showrooms: Showroom[] }) {
   const [category, setCategory] = useState<string>(shopCategories[0]);
+  // The words being searched. Empty means the chosen type of piece is shown.
+  const [search, setSearch] = useState("");
+  const [typed, setTyped] = useState("");
   const [designs, setDesigns] = useState<Design[]>([]);
   const [page, setPage] = useState(1);
   const [more, setMore] = useState(false);
@@ -34,7 +37,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
     let cancelled = false;
     setLoading(true);
     setError("");
-    api<{ items: Design[]; more: boolean }>(`/designs?category=${encodeURIComponent(category)}&page=${page}`)
+    api<{ items: Design[]; more: boolean }>(`/designs?${search ? `search=${encodeURIComponent(search)}` : `category=${encodeURIComponent(category)}`}&page=${page}`)
       .then((data) => {
         if (cancelled) return;
         // The same photo can come back on two pages.
@@ -56,18 +59,46 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
     return () => {
       cancelled = true;
     };
-  }, [category, page, tries]);
+  }, [category, search, page, tries]);
 
-  function choose(name: string) {
-    if (name === category) return;
+  function startOver() {
     shownRef.current = [];
     setDesigns([]);
     setPage(1);
+  }
+
+  function choose(name: string) {
+    if (name === category && !search) return;
+    startOver();
+    setSearch("");
+    setTyped("");
     setCategory(name);
   }
 
+  function submitSearch(event: FormEvent) {
+    event.preventDefault();
+    const words = typed.trim().replace(/\s+/g, " ");
+    if (words.length < 2) {
+      onNotice("Type at least 2 letters to search.", true);
+      return;
+    }
+    if (words === search) return;
+    startOver();
+    setSearch(words);
+  }
+
+  function clearSearch() {
+    if (!search) {
+      setTyped("");
+      return;
+    }
+    startOver();
+    setSearch("");
+    setTyped("");
+  }
+
   function askLink(design: Design) {
-    const text = `Namaste, I like this ${category.toLowerCase()} design: ${design.photoUrl.split("?")[0]} . Can you make something like it? Please tell me the price.`;
+    const text = `Namaste, I like this ${(search || category).toLowerCase()} design: ${design.photoUrl.split("?")[0]} . Can you make something like it? Please tell me the price.`;
     return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
   }
 
@@ -85,16 +116,25 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
 
   return (
     <section className="designs">
+      <div className="design-tools">
+        <form className="search-box" onSubmit={submitSearch} role="search">
+          <Search aria-hidden="true" size={18} />
+          <input aria-label="Search designs" enterKeyHint="search" maxLength={40} onChange={(event) => setTyped(event.target.value)} placeholder="Search designs: peacock, temple, kundan" type="search" value={typed} />
+        </form>
+        <button className="button" onClick={(event) => submitSearch(event)} type="button">Search</button>
+        <select aria-label="Type of piece" onChange={(event) => choose(event.target.value)} value={search ? "" : category}>
+          {search ? <option value="">Search: {search}</option> : null}
+          {shopCategories.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </div>
+      {search ? (
+        <p className="design-searching">Showing gold designs for "{search}". <button className="link-button" onClick={clearSearch} type="button">Back to {category}</button></p>
+      ) : null}
       <div className="designs-head">
         <p>
           Photos of gold designs from <a href={UNSPLASH} rel="noreferrer" target="_blank">Unsplash</a> photographers. They are not our
           pieces. If you like one, ask us and we will tell you the price to make something like it.
         </p>
-      </div>
-      <div className="chips" role="group" aria-label="Type of piece">
-        {shopCategories.map((name) => (
-          <button aria-pressed={category === name} className="chip" key={name} onClick={() => choose(name)} type="button">{name}</button>
-        ))}
       </div>
 
       {error && !designs.length ? (
@@ -102,7 +142,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
           {error}
         </Empty>
       ) : null}
-      {!error && !loading && !designs.length ? <Empty title="No designs found">Try another type of piece.</Empty> : null}
+      {!error && !loading && !designs.length ? <Empty title="No designs found">{search ? "Try other words, or choose a type of piece." : "Try another type of piece."}</Empty> : null}
 
       <ul className="design-grid">
         {designs.map((design) => (

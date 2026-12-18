@@ -176,6 +176,14 @@ test("design ideas only search the shop's categories, and only the admin hides o
   assert.equal((await call("GET", "/designs?category=cars")).status, 400);
   // No Unsplash key in tests: the page is told it is not set up, and nothing is asked of Unsplash.
   assert.equal((await call("GET", "/designs?category=Bangles")).status, 503);
+  assert.equal((await call("GET", "/designs?search=peacock")).status, 503);
+  assert.equal((await call("GET", "/designs?search=<script>")).status, 400);
+  assert.equal((await call("GET", "/designs?search=a")).status, 400);
+  assert.equal((await call("GET", "/designs?search=peacock&category=Bangles")).status, 400);
+  assert.equal((await call("GET", "/designs")).status, 400);
+  const { searchWords } = await import("../src/modules/designs");
+  assert.equal(searchWords("Peacock"), "gold peacock jewellery");
+  assert.equal(searchWords("gold jhumka!"), "gold jhumka");
   assert.equal((await call("POST", "/designs/hide", { body: { id: "abc123" } })).status, 401);
   assert.equal((await call("POST", "/designs/hide", { token: customer, body: { id: "abc123" } })).status, 403);
   assert.equal((await call("POST", "/designs/hide", { token: admin, body: { id: "abc123" } })).status, 200);
