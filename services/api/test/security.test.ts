@@ -181,7 +181,15 @@ test("design ideas only search the shop's categories, and only the admin hides o
   assert.equal((await call("GET", "/designs?search=a")).status, 400);
   assert.equal((await call("GET", "/designs?search=peacock&category=Bangles")).status, 400);
   assert.equal((await call("GET", "/designs")).status, 400);
-  const { searchWords } = await import("../src/modules/designs");
+  const { searchWords, looksLikeShopGold } = await import("../src/modules/designs");
+  assert.equal(looksLikeShopGold("a pair of gold jhumka earrings on a wooden table"), true);
+  assert.equal(looksLikeShopGold("a hand holding gold bangles"), true);
+  assert.equal(looksLikeShopGold("gold earrings with pearls"), false);
+  assert.equal(looksLikeShopGold("a gold necklace with red stones"), false);
+  assert.equal(looksLikeShopGold("a woman wearing a gold necklace"), false);
+  assert.equal(looksLikeShopGold("a pair of earrings on a table"), false);
+  assert.equal(looksLikeShopGold("gold mangalsutra with black beads", "Mangalsutra (single)"), true);
+  assert.equal(looksLikeShopGold("gold necklace with black beads", "Necklace"), false);
   assert.deepEqual(searchWords("Peacock"), ["peacock jewelry", "peacock necklace"]);
   assert.deepEqual(searchWords("gold jhumka!"), ["gold jhumka"]);
   assert.equal((await call("POST", "/designs/hide", { body: { id: "abc123" } })).status, 401);

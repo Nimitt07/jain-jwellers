@@ -19,37 +19,59 @@ const PER_PAGE = 30; // The most Unsplash gives in one search.
 const MAX_PAGE = 20;
 
 /**
- * What Unsplash is asked for each type of piece. Several words find more photos and give each variety its own;
+ * What Unsplash is asked for each type of piece: words a shop would use for plain gold pieces.
  * Unsplash does not know words like "katori", so those varieties use nearby words.
  */
 const searches: Record<string, string[]> = {
-  "Necklace": ["gold necklace", "gold pendant necklace"],
-  "Haar": ["indian gold necklace", "gold haar"],
-  "Bangles": ["gold bangles", "gold kada"],
-  "Mangalsutra (single)": ["mangalsutra", "black bead necklace", "gold pendant necklace"],
+  "Necklace": ["gold necklace", "gold chain necklace", "gold pendant"],
+  "Haar": ["indian gold necklace", "gold temple necklace", "gold haar"],
+  "Bangles": ["gold bangles", "gold bangle", "gold kada"],
+  "Mangalsutra (single)": ["mangalsutra", "black bead gold necklace", "gold pendant"],
   "Mangalsutra (double)": ["mangalsutra", "black beads gold necklace", "layered gold necklace"],
-  "Mangalsutra guriya (old design)": ["mangalsutra", "antique gold pendant", "indian wedding jewellery"],
-  "Mangalsutra guriya (new design)": ["mangalsutra", "minimal gold pendant", "black bead necklace"],
-  "Panchali": ["indian bridal gold necklace", "layered gold necklace"],
-  "Earrings": ["gold earrings", "gold drop earrings"],
-  "Jhumke (carry)": ["jhumka", "gold jhumka"],
-  "Jhumke (katori)": ["jhumka earrings", "gold bell earrings"],
-  "Jhumke (double katori)": ["temple jhumka", "indian gold earrings"],
-  "Jhumke (triple katori)": ["indian earrings", "bridal jhumka", "kundan earrings"],
-  "Tops": ["gold stud earrings", "stud earrings"],
-  "Ring (men)": ["men gold ring", "signet ring"],
-  "Ring (women)": ["gold ring", "gold solitaire ring"],
-  "Haaya": ["gold choker necklace", "choker necklace"],
-  "Putli": ["gold coin necklace", "coin necklace"],
-  "Nose nath": ["nose ring gold", "nath"],
-  "Nose kate": ["gold nose pin", "nose stud"],
-  "Bendi": ["maang tikka", "indian bridal headpiece", "matha patti"]
+  "Mangalsutra guriya (old design)": ["mangalsutra", "antique gold pendant", "gold pendant"],
+  "Mangalsutra guriya (new design)": ["mangalsutra", "minimal gold pendant", "gold pendant"],
+  "Panchali": ["layered gold necklace", "indian gold necklace"],
+  "Earrings": ["gold earrings", "gold drop earrings", "gold hoop earrings"],
+  "Jhumke (carry)": ["gold jhumka", "jhumka", "gold jhumka earrings"],
+  "Jhumke (katori)": ["gold jhumka", "jhumka earrings", "gold bell earrings"],
+  "Jhumke (double katori)": ["gold jhumka", "temple jhumka", "indian gold earrings"],
+  "Jhumke (triple katori)": ["gold jhumka", "jhumka", "indian gold earrings"],
+  "Tops": ["gold stud earrings", "gold studs", "gold earrings"],
+  "Ring (men)": ["men gold ring", "gold signet ring", "gold band ring"],
+  "Ring (women)": ["gold ring", "plain gold ring", "gold band"],
+  "Haaya": ["gold choker necklace", "gold choker"],
+  "Putli": ["gold coin necklace", "gold coin pendant"],
+  "Nose nath": ["gold nose ring", "nath"],
+  "Nose kate": ["gold nose pin", "gold nose stud"],
+  "Bendi": ["gold maang tikka", "maang tikka", "gold head jewelry"]
 };
 
 /** Photos whose description says they are not gold jewellery a shop would show. Anything else the admin can hide. */
-const offTopic = /\b(silver|platinum|turquoise|snake|skull|masonic|tattoo|face paint|paint|shirt|pants|jeans|dress|car|food|fruit|cat|dog|statue|watch|coin purse|toy|cake)s?\b/i;
+const offTopic = /\b(silver|platinum|turquoise|snake|skull|masonic|tattoo|face paint|paint|shirt|pants|jeans|dress|car|food|fruit|cat|dog|bird|peacock|statue|watch|coin purse|toy|cake|flower|leaves)s?\b/i;
+
+/** Anything on the piece that is not gold: pearls (moti), beads, stones, enamel and so on. */
+const notOnlyGold = /\b(pearls?|beads?|beaded|stones?|gems?|gemstones?|diamonds?|crystals?|emeralds?|rub(y|ies)|sapphires?|rhinestones?|zircon|cz|kundan|polki|moti|enamel|meenakari|colou?rful|multi ?colou?red|tassels?|feathers?)\b/i;
+
+/** A person wearing the piece, as in a fashion photo. Hands holding or wearing a piece are fine, as in a shop. */
+const person = /\b(woman|women|girl|bride|model|man|men|person|people|lady|portrait|face|wearing|dancer|couple)s?\b/i;
+
+/**
+ * Whether a photo looks like a plain gold piece shown in a shop: its description says gold, and names
+ * no pearls, beads, stones or colours, and no person unless only a hand is shown. A mangalsutra may have black beads.
+ */
+export function looksLikeShopGold(text: string, category?: string): boolean {
+  let about = text.toLowerCase();
+  if (category?.startsWith("Mangalsutra")) about = about.replace(/\bblack (beads?|beaded)\b/g, "black");
+  if (!/\b(gold|golden)\b/.test(about)) return false;
+  if (offTopic.test(about) || notOnlyGold.test(about)) return false;
+  if (person.test(about) && !/\bhands?\b/.test(about)) return false;
+  return true;
+}
 
 type Found = { items: Design[]; more: boolean; total: number };
+/** A photo as saved, with the descriptions used to decide whether to show it. */
+type Saved = Design & { about: string };
+type SavedPage = { items: Saved[]; more: boolean; total: number };
 
 export const designsReady = () => Boolean(env.UNSPLASH_ACCESS_KEY);
 export const isDesignCategory = (category: string) => (shopCategories as readonly string[]).includes(category);
@@ -72,6 +94,7 @@ export async function hideDesign(id: string): Promise<void> {
 type UnsplashPhoto = {
   id: string;
   alt_description: string | null;
+  description: string | null;
   color: string | null;
   premium?: boolean;
   plus?: boolean;
@@ -81,9 +104,9 @@ type UnsplashPhoto = {
 };
 
 /** One page of one search, from the database if it was asked of Unsplash in the last day. */
-async function searchPage(query: string, page: number): Promise<Found> {
-  const key = `${query}|${page}`;
-  const saved = await pool.query<{ result: Found }>("SELECT result FROM design_searches WHERE search = $1 AND saved_at > now() - interval '1 day'", [key]);
+async function searchPage(query: string, page: number): Promise<SavedPage> {
+  const key = `v2|${query}|${page}`;
+  const saved = await pool.query<{ result: SavedPage }>("SELECT result FROM design_searches WHERE search = $1 AND saved_at > now() - interval '1 day'", [key]);
   if (saved.rows[0]) return saved.rows[0].result;
 
   const url = new URL("https://api.unsplash.com/search/photos");
@@ -94,9 +117,9 @@ async function searchPage(query: string, page: number): Promise<Found> {
   const items = data.results
     // Unsplash+ photos are paid. Only the free ones may be shown.
     .filter((photo) => !photo.premium && !photo.plus && !photo.urls.raw.includes("plus.unsplash.com"))
-    .filter((photo) => !offTopic.test(photo.alt_description ?? ""))
     .map((photo) => ({
       id: photo.id,
+      about: `${photo.alt_description ?? ""} ${photo.description ?? ""}`.trim(),
       alt: photo.alt_description ?? "Jewellery design",
       thumb: photo.urls.small,
       full: photo.urls.regular,
@@ -116,7 +139,7 @@ async function searchPage(query: string, page: number): Promise<Found> {
 
 /** One page of designs for a type of piece: the same page of each of its searches, taken in turn. */
 export async function findDesigns(category: string, page: number): Promise<Found> {
-  return combine(searches[category] ?? [category], page);
+  return combine(searches[category] ?? [category], page, category);
 }
 
 /**
@@ -133,7 +156,7 @@ export async function searchDesigns(text: string, page: number): Promise<Found> 
   return combine(searchWords(text), page);
 }
 
-async function combine(queries: string[], page: number): Promise<Found> {
+async function combine(queries: string[], page: number, category?: string): Promise<Found> {
   const answers = await Promise.allSettled(queries.map((query) => searchPage(query, page)));
   const found = answers.flatMap((answer) => (answer.status === "fulfilled" ? [answer.value] : []));
   if (!found.length) throw (answers[0] as PromiseRejectedResult).reason;
@@ -144,9 +167,10 @@ async function combine(queries: string[], page: number): Promise<Found> {
   for (let index = 0; found.some((result) => index < result.items.length); index += 1) {
     for (const result of found) {
       const item = result.items[index];
-      if (item && !hidden.has(item.id) && !seen.has(item.id)) {
+      if (item && !hidden.has(item.id) && !seen.has(item.id) && looksLikeShopGold(item.about, category)) {
         seen.add(item.id);
-        items.push(item);
+        const { about: _about, ...design } = item;
+        items.push(design);
       }
     }
   }
