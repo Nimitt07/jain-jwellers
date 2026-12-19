@@ -78,6 +78,9 @@ export function looksLikeShopGold(text: string, category?: string): boolean {
   const kind = category ? pieceKind(category) : undefined;
   if (kind && !kind.test(about)) return false;
   if (offTopic.test(about) || notOnlyGold.test(about)) return false;
+  // "Red and gold earrings": another colour on the piece. A mangalsutra may be black and gold.
+  const colours = category?.startsWith("Mangalsutra") ? "red|pink|green|blue|purple|white" : "red|pink|green|blue|purple|white|black";
+  if (new RegExp(`\\b(${colours})(,| and| &)? gold\\b|\\bgold (and|&) (${colours})\\b`).test(about)) return false;
   // "A woman's hand holding gold bangles" is a hand, as in a shop; "a woman wearing gold jewelry" is not.
   about = about.replace(/\b(a |the )?(woman|man|person|lady|girl)'?s hands?\b/g, "hand");
   if (person.test(about)) return false;

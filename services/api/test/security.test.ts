@@ -195,6 +195,9 @@ test("design ideas only search the shop's categories, and only the admin hides o
   assert.equal(looksLikeShopGold("gold chain necklace on white surface", "Bangles"), false);
   assert.equal(looksLikeShopGold("a stack of gold bangles", "Bangles"), true);
   assert.equal(looksLikeShopGold("gold ring on white textile", "Earrings"), false);
+  assert.equal(looksLikeShopGold("a pair of red and gold earrings", "Earrings"), false);
+  assert.equal(looksLikeShopGold("a pair of gold earrings on a white background", "Earrings"), true);
+  assert.equal(looksLikeShopGold("a gold and black mangalsutra", "Mangalsutra (double)"), true);
   assert.deepEqual(searchWords("Peacock"), ["peacock jewelry", "peacock necklace"]);
   assert.deepEqual(searchWords("gold jhumka!"), ["gold jhumka"]);
   assert.equal((await call("POST", "/designs/hide", { body: { id: "abc123" } })).status, 401);
