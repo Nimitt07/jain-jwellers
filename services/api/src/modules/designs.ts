@@ -53,7 +53,19 @@ const offTopic = /\b(silver|platinum|turquoise|snake|skull|masonic|tattoo|face p
 const notOnlyGold = /\b(pearls?|beads?|beaded|stones?|gems?|gemstones?|diamonds?|crystals?|emeralds?|rub(y|ies)|sapphires?|rhinestones?|zircon|cz|kundan|polki|moti|enamel|meenakari|colou?rful|multi ?colou?red|tassels?|feathers?)\b/i;
 
 /** A person wearing the piece, as in a fashion photo. Hands holding or wearing a piece are fine, as in a shop. */
-const person = /\b(woman|women|girl|bride|model|man|men|person|people|lady|portrait|face|wearing|dancer|couple)s?\b/i;
+const person = /\b(woman|women|girl|bride|model|man|men|person|people|lady|portrait|face|wearing|dancer|couple|sari|saree|henna|mehndi|smil\w*)s?\b/i;
+
+/** The kind of piece a photo must show for each type, so a chain is not shown among bangles. */
+function pieceKind(category: string): RegExp | undefined {
+  if (category.startsWith("Mangalsutra")) return /\b(mangalsutra|necklaces?|chains?|pendants?)\b/;
+  if (/^(Necklace|Haar|Panchali|Haaya|Putli)$/.test(category)) return /\b(necklaces?|chains?|pendants?|chokers?|haar|coins?)\b/;
+  if (category === "Bangles") return /\b(bangles?|bracelets?|kadas?|cuffs?)\b/;
+  if (/^(Earrings|Tops)$/.test(category) || category.startsWith("Jhumke")) return /\b(earrings?|jhumk\w*|studs?|hoops?)\b/;
+  if (category.startsWith("Ring")) return /\b(rings?|bands?)\b/;
+  if (category.startsWith("Nose")) return /\b(nose|nath|rings?|studs?)\b/;
+  if (category === "Bendi") return /\b(tikka|maang|head\w*|forehead)\b/;
+  return undefined;
+}
 
 /**
  * Whether a photo looks like a plain gold piece shown in a shop: its description says gold, and names
@@ -63,8 +75,12 @@ export function looksLikeShopGold(text: string, category?: string): boolean {
   let about = text.toLowerCase();
   if (category?.startsWith("Mangalsutra")) about = about.replace(/\bblack (beads?|beaded)\b/g, "black");
   if (!/\b(gold|golden)\b/.test(about)) return false;
+  const kind = category ? pieceKind(category) : undefined;
+  if (kind && !kind.test(about)) return false;
   if (offTopic.test(about) || notOnlyGold.test(about)) return false;
-  if (person.test(about) && !/\bhands?\b/.test(about)) return false;
+  // "A woman's hand holding gold bangles" is a hand, as in a shop; "a woman wearing gold jewelry" is not.
+  about = about.replace(/\b(a |the )?(woman|man|person|lady|girl)'?s hands?\b/g, "hand");
+  if (person.test(about)) return false;
   return true;
 }
 
