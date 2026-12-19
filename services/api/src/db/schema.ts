@@ -62,6 +62,24 @@ export const tables = `
     saved_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
 
+  -- Each type of piece keeps up to 100 chosen Unsplash photos, collected a few at a time.
+  CREATE TABLE IF NOT EXISTS design_collection (
+    category TEXT NOT NULL,
+    id TEXT NOT NULL,
+    item JSONB NOT NULL,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (category, id)
+  );
+
+  -- How far each search has been read, so collecting goes on where it stopped.
+  CREATE TABLE IF NOT EXISTS design_progress (
+    category TEXT NOT NULL,
+    query TEXT NOT NULL,
+    next_page INTEGER NOT NULL DEFAULT 1,
+    done BOOLEAN NOT NULL DEFAULT false,
+    PRIMARY KEY (category, query)
+  );
+
   CREATE TABLE IF NOT EXISTS app_password_links (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL UNIQUE REFERENCES app_users(id) ON DELETE CASCADE,

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAdmin, route } from "../middleware/http";
-import { designsReady, findDesigns, hideDesign, isDesignCategory, searchDesigns } from "../modules/designs";
+import { designsReady, findDesigns, hideDesign, isDesignCategory, restoreDesign, searchDesigns } from "../modules/designs";
 
 export const designsRouter = Router();
 
@@ -47,8 +47,17 @@ designsRouter.get("/", route(async (request, response) => {
   }
 }));
 
+const designId = z.object({ id: z.string().regex(/^[\w-]{4,40}$/, "Unknown design") });
+
+// The admin discards a photo for every visitor. Collecting then finds another in its place.
 designsRouter.post("/hide", requireAdmin, route(async (request, response) => {
-  const { id } = z.object({ id: z.string().regex(/^[\w-]{4,40}$/, "Unknown design") }).parse(request.body);
+  const { id } = designId.parse(request.body);
   await hideDesign(id);
+  response.json({ ok: true });
+}));
+
+designsRouter.post("/restore", requireAdmin, route(async (request, response) => {
+  const { id } = designId.parse(request.body);
+  await restoreDesign(id);
   response.json({ ok: true });
 }));

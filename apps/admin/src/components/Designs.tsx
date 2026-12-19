@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { EyeOff, MessageCircle, Search } from "lucide-react";
+import { MessageCircle, Search, Trash2, Undo2 } from "lucide-react";
 import { shopCategories } from "@jain-jewellers/shared";
 import { api, errorMessage } from "../lib/api";
 import type { Showroom } from "../pages/App";
@@ -30,6 +30,9 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Design | null>(null);
   const [tries, setTries] = useState(0);
+  // How many photos the chosen type of piece has kept, and whether more are still being collected.
+  const [kept, setKept] = useState<{ count: number; collecting: boolean } | null>(null);
+  const [discarded, setDiscarded] = useState<Design | null>(null);
   const shownRef = useRef<Design[]>([]);
   const phone = whatsAppNumber(showrooms);
 
@@ -37,7 +40,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
     let cancelled = false;
     setLoading(true);
     setError("");
-    api<{ items: Design[]; more: boolean }>(`/designs?${search ? `search=${encodeURIComponent(search)}` : `category=${encodeURIComponent(category)}`}&page=${page}`)
+    api<{ items: Design[]; more: boolean; kept?: number; collecting?: boolean }>(`/designs?${search ? `search=${encodeURIComponent(search)}` : `category=${encodeURIComponent(category)}`}&page=${page}`)
       .then((data) => {
         if (cancelled) return;
         // The same photo can come back on two pages.
@@ -47,6 +50,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
         shownRef.current = [...list, ...fresh];
         setDesigns(shownRef.current);
         setMore(data.more);
+        setKept(typeof data.kept === "number" ? { count: data.kept, collecting: Boolean(data.collecting) } : null);
         // A page with only photos already shown: fetch the next one instead of showing nothing new.
         if (!fresh.length && data.more && page < 20) setPage(page + 1);
       })
@@ -62,6 +66,8 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
   }, [category, search, page, tries]);
 
   function startOver() {
+    setKept(null);
+    setDiscarded(null);
     shownRef.current = [];
     setDesigns([]);
     setPage(1);
@@ -102,15 +108,29 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
     return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
   }
 
-  async function hide(design: Design) {
+  async function discard(design: Design) {
     try {
       await api("/designs/hide", { method: "POST", body: { id: design.id } });
       shownRef.current = shownRef.current.filter((item) => item.id !== design.id);
       setDesigns(shownRef.current);
+      setKept((current) => (current ? { ...current, count: Math.max(0, current.count - 1) } : current));
       setOpen(null);
-      onNotice("That photo is hidden for every visitor.");
-    } catch (hideError) {
-      onNotice(errorMessage(hideError), true);
+      setDiscarded(design);
+    } catch (discardError) {
+      onNotice(errorMessage(discardError), true);
+    }
+  }
+
+  async function undoDiscard() {
+    if (!discarded) return;
+    try {
+      await api("/designs/restore", { method: "POST", body: { id: discarded.id } });
+      shownRef.current = [discarded, ...shownRef.current];
+      setDesigns(shownRef.current);
+      setKept((current) => (current ? { ...current, count: current.count + 1 } : current));
+      setDiscarded(null);
+    } catch (undoError) {
+      onNotice(errorMessage(undoError), true);
     }
   }
 
@@ -137,12 +157,28 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
         </p>
       </div>
 
+      {kept && !search ? (
+        <p className="design-count">
+          {kept.count} {kept.count === 1 ? "design" : "designs"} of {category.toLowerCase()}
+          {kept.collecting ? ". More are being added through the day, up to 100." : "."}
+        </p>
+      ) : null}
+      {discarded ? (
+        <p className="design-discarded" role="status">
+          Photo discarded for every visitor. <button className="link-button" onClick={() => void undoDiscard()} type="button"><Undo2 size={14} /> Undo</button>
+        </p>
+      ) : null}
+
       {error && !designs.length ? (
         <Empty title="Designs are not available" action={<button className="button" onClick={() => setTries((count) => count + 1)} type="button">Try again</button>}>
           {error}
         </Empty>
       ) : null}
-      {!error && !loading && !designs.length ? <Empty title="No designs found">{search ? "Try other words, or choose a type of piece." : "Try another type of piece."}</Empty> : null}
+      {!error && !loading && !designs.length ? (
+        <Empty title={kept?.collecting ? "Designs are being collected" : "No designs found"}>
+          {search ? "Try other words, or choose a type of piece." : kept?.collecting ? "Please look again in a little while." : "Try another type of piece."}
+        </Empty>
+      ) : null}
 
       <ul className="design-grid">
         {designs.map((design) => (
@@ -155,7 +191,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
               <a href={UNSPLASH} rel="noreferrer" target="_blank">Unsplash</a>
             </p>
             {phone ? <a className="button design-ask" href={askLink(design)} rel="noreferrer" target="_blank"><MessageCircle size={16} /> Ask about this design</a> : null}
-            {isAdmin ? <button className="small-button danger" onClick={() => void hide(design)} type="button"><EyeOff size={15} /> Hide</button> : null}
+            {isAdmin ? <button className="small-button danger" onClick={() => void discard(design)} title="Remove this photo for every visitor" type="button"><Trash2 size={15} /> Discard</button> : null}
           </li>
         ))}
         {loading ? Array.from({ length: designs.length ? 4 : 8 }, (_, index) => <li className="skeleton design-skeleton" key={`s${index}`} />) : null}
@@ -173,6 +209,7 @@ export function Designs({ isAdmin, onNotice, showrooms }: { isAdmin: boolean; on
             <figcaption>
               <span>Photo by <a href={open.photographerUrl} rel="noreferrer" target="_blank">{open.photographer}</a> on <a href={UNSPLASH} rel="noreferrer" target="_blank">Unsplash</a>. Not our piece.</span>
               {phone ? <a className="button" href={askLink(open)} rel="noreferrer" target="_blank"><MessageCircle size={16} /> Ask about this design</a> : null}
+              {isAdmin ? <button className="button ghost" onClick={() => void discard(open)} type="button"><Trash2 size={16} /> Discard</button> : null}
               <button className="button ghost" onClick={() => setOpen(null)} type="button">Close</button>
             </figcaption>
           </figure>

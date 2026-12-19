@@ -17,6 +17,12 @@ export type Design = {
 const REFERRAL = "utm_source=jain_jewellers&utm_medium=referral";
 const PER_PAGE = 30; // The most Unsplash gives in one search.
 const MAX_PAGE = 20;
+/** The most photos kept for one type of piece. */
+export const COLLECTION_SIZE = 100;
+/** Unsplash pages read for one search before giving up on it. */
+const LAST_PAGE = 30;
+/** Requests left in Unsplash's hourly allowance that collecting leaves for visitors' searches. */
+const KEEP_FOR_VISITORS = 15;
 
 /**
  * What Unsplash is asked for each type of piece: words a shop would use for plain gold pieces.
@@ -32,10 +38,10 @@ const searches: Record<string, string[]> = {
   "Mangalsutra guriya (new design)": ["mangalsutra", "minimal gold pendant", "gold pendant"],
   "Panchali": ["layered gold necklace", "indian gold necklace"],
   "Earrings": ["gold earrings", "gold drop earrings", "gold hoop earrings"],
-  "Jhumke (carry)": ["gold jhumka", "jhumka", "gold jhumka earrings"],
-  "Jhumke (katori)": ["gold jhumka", "jhumka earrings", "gold bell earrings"],
-  "Jhumke (double katori)": ["gold jhumka", "temple jhumka", "indian gold earrings"],
-  "Jhumke (triple katori)": ["gold jhumka", "jhumka", "indian gold earrings"],
+  "Jhumke (carry)": ["gold jhumka", "jhumka", "gold jhumka earrings", "gold bell earrings", "temple earrings"],
+  "Jhumke (katori)": ["gold jhumka", "jhumka earrings", "gold bell earrings", "gold chandbali", "temple earrings"],
+  "Jhumke (double katori)": ["gold jhumka", "temple jhumka", "indian gold earrings", "gold bell earrings", "layered gold earrings"],
+  "Jhumke (triple katori)": ["gold jhumka", "jhumka", "indian gold earrings", "gold bell earrings", "long gold earrings"],
   "Tops": ["gold stud earrings", "gold studs", "gold earrings"],
   "Ring (men)": ["men gold ring", "gold signet ring", "gold band ring"],
   "Ring (women)": ["gold ring", "plain gold ring", "gold band"],
@@ -122,16 +128,33 @@ type UnsplashPhoto = {
   user: { name: string; links: { html: string } };
 };
 
-/** One page of one search, from the database if it was asked of Unsplash in the last day. */
-async function searchPage(query: string, page: number): Promise<SavedPage> {
-  const key = `v2|${query}|${page}`;
-  const saved = await pool.query<{ result: SavedPage }>("SELECT result FROM design_searches WHERE search = $1 AND saved_at > now() - interval '1 day'", [key]);
-  if (saved.rows[0]) return saved.rows[0].result;
+/** Requests Unsplash will still answer this hour, from its last answer. Unknown until the first one. */
+let allowanceLeft = Number.POSITIVE_INFINITY;
+let allowanceSeenAt = 0;
 
+function allowanceFor(spare: number): boolean {
+  // Unsplash's allowance starts again each hour.
+  if (Date.now() - allowanceSeenAt > 60 * 60 * 1000) allowanceLeft = Number.POSITIVE_INFINITY;
+  return allowanceLeft > spare;
+}
+
+/** One page of one Unsplash search, asked now. Only the free photos are kept. */
+async function askUnsplash(query: string, page: number): Promise<SavedPage & { lastPage: number }> {
   const url = new URL("https://api.unsplash.com/search/photos");
   url.search = new URLSearchParams({ query, page: String(page), per_page: String(PER_PAGE), content_filter: "high" }).toString();
   const response = await fetch(url, { headers: { Authorization: `Client-ID ${env.UNSPLASH_ACCESS_KEY}`, "Accept-Version": "v1" } });
-  if (!response.ok) throw new Error(`Unsplash answered ${response.status}`);
+  const left = Number(response.headers.get("x-ratelimit-remaining"));
+  if (Number.isFinite(left) && response.headers.has("x-ratelimit-remaining")) {
+    allowanceLeft = left;
+    allowanceSeenAt = Date.now();
+  }
+  if (!response.ok) {
+    if (response.status === 403 || response.status === 429) {
+      allowanceLeft = 0;
+      allowanceSeenAt = Date.now();
+    }
+    throw new Error(`Unsplash answered ${response.status}`);
+  }
   const data = await response.json() as { total: number; total_pages: number; results: UnsplashPhoto[] };
   const items = data.results
     // Unsplash+ photos are paid. Only the free ones may be shown.
@@ -147,7 +170,15 @@ async function searchPage(query: string, page: number): Promise<SavedPage> {
       photographerUrl: `${photo.user.links.html}?${REFERRAL}`,
       photoUrl: `${photo.links.html}?${REFERRAL}`
     }));
-  const found = { items, more: page < Math.min(data.total_pages, MAX_PAGE), total: data.total };
+  return { items, more: page < Math.min(data.total_pages, MAX_PAGE), total: data.total, lastPage: data.total_pages };
+}
+
+/** One page of a visitor's search, from the database if it was asked of Unsplash in the last day. */
+async function searchPage(query: string, page: number): Promise<SavedPage> {
+  const key = `v2|${query}|${page}`;
+  const saved = await pool.query<{ result: SavedPage }>("SELECT result FROM design_searches WHERE search = $1 AND saved_at > now() - interval '1 day'", [key]);
+  if (saved.rows[0]) return saved.rows[0].result;
+  const { lastPage: _lastPage, ...found } = await askUnsplash(query, page);
   await pool.query(
     `INSERT INTO design_searches (search, result, saved_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (search) DO UPDATE SET result = EXCLUDED.result, saved_at = now()`,
@@ -156,9 +187,121 @@ async function searchPage(query: string, page: number): Promise<SavedPage> {
   return found;
 }
 
-/** One page of designs for a type of piece: the same page of each of its searches, taken in turn. */
-export async function findDesigns(category: string, page: number): Promise<Found> {
-  return combine(searches[category] ?? [category], page, category);
+/** The photos kept for a type of piece that still pass the checks and were not discarded, oldest first. */
+async function keptDesigns(category: string): Promise<Design[]> {
+  const [rows, hidden] = await Promise.all([
+    pool.query<{ item: Saved }>("SELECT item FROM design_collection WHERE category = $1 ORDER BY added_at, id", [category]),
+    hiddenDesigns()
+  ]);
+  const skip = new Set(hidden);
+  return rows.rows
+    .map((row) => row.item)
+    .filter((item) => !skip.has(item.id) && looksLikeShopGold(item.about, category))
+    .slice(0, COLLECTION_SIZE)
+    .map(({ about: _about, ...design }) => design);
+}
+
+/** Whether every search for a type of piece has been read to the end. */
+async function searchedOut(category: string): Promise<boolean> {
+  const queries = searches[category] ?? [category];
+  const done = await pool.query<{ count: string }>("SELECT count(*) FROM design_progress WHERE category = $1 AND done AND query = ANY($2)", [category, queries]);
+  return Number(done.rows[0].count) >= queries.length;
+}
+
+const collecting = new Set<string>();
+
+/**
+ * Reads one more Unsplash page for a type of piece and keeps its good photos, up to 100.
+ * Each search is read in turn, from where it stopped. Returns false when there was nothing to do.
+ */
+export async function collectMore(category: string, spare = KEEP_FOR_VISITORS): Promise<boolean> {
+  if (!designsReady() || collecting.has(category) || !allowanceFor(spare)) return false;
+  collecting.add(category);
+  try {
+    const queries = searches[category] ?? [category];
+    const progress = await pool.query<{ query: string; next_page: number; done: boolean }>(
+      "SELECT query, next_page, done FROM design_progress WHERE category = $1", [category]
+    );
+    const state = new Map(progress.rows.map((row) => [row.query, row]));
+    const next = queries
+      .map((query) => ({ query, page: state.get(query)?.next_page ?? 1, done: state.get(query)?.done ?? false }))
+      .filter((item) => !item.done)
+      .sort((a, b) => a.page - b.page)[0];
+    if (!next) return false;
+    if ((await keptDesigns(category)).length >= COLLECTION_SIZE) return false;
+
+    const found = await askUnsplash(next.query, next.page);
+    const hidden = new Set(await hiddenDesigns());
+    for (const item of found.items) {
+      if (hidden.has(item.id) || !looksLikeShopGold(item.about, category)) continue;
+      await pool.query(
+        "INSERT INTO design_collection (category, id, item) VALUES ($1, $2, $3::jsonb) ON CONFLICT DO NOTHING",
+        [category, item.id, JSON.stringify(item)]
+      );
+    }
+    const done = next.page >= Math.min(found.lastPage, LAST_PAGE);
+    await pool.query(
+      `INSERT INTO design_progress (category, query, next_page, done) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (category, query) DO UPDATE SET next_page = EXCLUDED.next_page, done = EXCLUDED.done`,
+      [category, next.query, next.page + 1, done]
+    );
+    return true;
+  } finally {
+    collecting.delete(category);
+  }
+}
+
+/** The type of piece with the fewest photos that can still get more, if any. */
+async function neediest(): Promise<string | undefined> {
+  const counts = await pool.query<{ category: string; count: string }>("SELECT category, count(*) FROM design_collection GROUP BY category");
+  const have = new Map(counts.rows.map((row) => [row.category, Number(row.count)]));
+  const order = [...shopCategories].sort((a, b) => (have.get(a) ?? 0) - (have.get(b) ?? 0));
+  for (const category of order) {
+    if ((have.get(category) ?? 0) >= COLLECTION_SIZE) continue;
+    if (!(await searchedOut(category))) return category;
+  }
+  return undefined;
+}
+
+/**
+ * While the server is awake, collects one Unsplash page about every 80 seconds for the type of piece
+ * with the fewest photos, and stops for the hour when the allowance runs low, leaving some for visitors.
+ */
+export function startCollecting(): void {
+  if (!designsReady()) return;
+  const step = async () => {
+    try {
+      const category = await neediest();
+      if (category) await collectMore(category);
+    } catch (error) {
+      console.error("Collecting design ideas:", error);
+    }
+  };
+  setTimeout(() => void step(), 20_000);
+  setInterval(() => void step(), 80_000).unref();
+}
+
+const SHOWN_PER_PAGE = 30;
+
+/**
+ * One page of the photos kept for a type of piece. When the page has fewer than it could and more can
+ * be collected, one more Unsplash page is read first, so a new type of piece does not start empty.
+ */
+export async function findDesigns(category: string, page: number): Promise<Found & { kept: number; collecting: boolean }> {
+  let kept = await keptDesigns(category);
+  if (kept.length < Math.min(page * SHOWN_PER_PAGE, COLLECTION_SIZE) && !(await searchedOut(category))) {
+    // A visitor is waiting, so this may use more of the allowance than collecting in the background does.
+    if (await collectMore(category, 3).catch(() => false)) kept = await keptDesigns(category);
+  }
+  const collecting = kept.length < COLLECTION_SIZE && !(await searchedOut(category));
+  const items = kept.slice((page - 1) * SHOWN_PER_PAGE, page * SHOWN_PER_PAGE);
+  return { items, more: page * SHOWN_PER_PAGE < kept.length, total: kept.length, kept: kept.length, collecting };
+}
+
+/** Takes back a discarded photo. */
+export async function restoreDesign(id: string): Promise<void> {
+  const hidden = (await hiddenDesigns()).filter((item) => item !== id);
+  await pool.query("UPDATE admin_data SET items = $1::jsonb, updated_at = now() WHERE module = 'designs-hidden'", [JSON.stringify(hidden)]);
 }
 
 /**

@@ -203,6 +203,12 @@ test("design ideas only search the shop's categories, and only the admin hides o
   assert.equal((await call("POST", "/designs/hide", { body: { id: "abc123" } })).status, 401);
   assert.equal((await call("POST", "/designs/hide", { token: customer, body: { id: "abc123" } })).status, 403);
   assert.equal((await call("POST", "/designs/hide", { token: admin, body: { id: "abc123" } })).status, 200);
+  const { hiddenDesigns } = await import("../src/modules/designs");
+  assert.ok((await hiddenDesigns()).includes("abc123"));
+  assert.equal((await call("POST", "/designs/restore", { body: { id: "abc123" } })).status, 401);
+  assert.equal((await call("POST", "/designs/restore", { token: customer, body: { id: "abc123" } })).status, 403);
+  assert.equal((await call("POST", "/designs/restore", { token: admin, body: { id: "abc123" } })).status, 200);
+  assert.ok(!(await hiddenDesigns()).includes("abc123"));
 });
 
 test("orders placed at the same moment are all kept", async () => {

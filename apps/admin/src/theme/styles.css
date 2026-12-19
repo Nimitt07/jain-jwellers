@@ -2299,3 +2299,29 @@ tbody tr:hover td:last-child {
     grid-column: 1 / -1;
   }
 }
+
+.design-count {
+  margin: 0 0 14px;
+  color: #aeb6bf;
+  font-size: 0.92rem;
+}
+
+.design-discarded {
+  position: sticky;
+  top: 76px;
+  z-index: 5;
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  margin: 0 0 14px;
+  padding: 8px 14px;
+  border: 1px solid #3a434d;
+  border-radius: 6px;
+  background: #1a2026;
+}
+
+.design-discarded .link-button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
